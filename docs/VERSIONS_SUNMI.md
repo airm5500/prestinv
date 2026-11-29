@@ -12,7 +12,12 @@ minimum_sunmi: 4.8.5+4
 |---|---|---|---|
 | 4.8.5 | 4 | à compléter | dernière version publiée connue |
 
-Version en préparation (pas encore publiée) : **5.0.4+26** (`pubspec.yaml`) : serveur Prestige dont l'heure est
+Version en préparation (pas encore publiée) : **5.0.5+27** (`pubspec.yaml`) : refus 423 « heure du serveur fausse »
+(demande 73, serveur du 29/10) : le message destiné aux applications (`msgAppli`) s'affiche à la place de celui du
+web (qui parle du bouton « Mettre à jour ») ; sans `msgAppli`, message `msg` comme avant ; rien d'autre ne change
+(voir `docs/NOTE_VERSION_5.0.5.md`).
+
+Avant : **5.0.4+26** : serveur Prestige dont l'heure est
 fausse (refus 423 de toute écriture, plan du 24/11) : les saisies restent en attente sur le terminal (jamais
 « refusées »), le bandeau affiche le message du serveur tel quel, relances espacées, envoi seul et sans doublon quand
 l'heure est remise ; bandeau à l'écran de connexion si le serveur signale son heure fausse (voir

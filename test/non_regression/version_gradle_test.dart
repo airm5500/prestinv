@@ -51,12 +51,12 @@ void main() {
     test('l\'expression de Gradle appliquée au vrai pubspec.yaml donne la version attendue de l\'APK', () {
       final (nom, numero) = _versionApk(_expressionGradle(gradle), pubspec, {});
       expect('$nom+$numero', version);
-      expect('$nom+$numero', '5.0.4+26');
+      expect('$nom+$numero', '5.0.5+27');
     });
 
     test('local.properties périmé (4.10.0+36) : ignoré, la version vient de pubspec.yaml', () {
       final perime = {'flutter.versionName': '4.10.0', 'flutter.versionCode': '36'};
-      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.0.4', 26));
+      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.0.5', 27));
     });
 
     test('repli : pubspec.yaml absent ou sans « version: X.Y.Z+N » → valeurs de Flutter', () {
@@ -120,6 +120,15 @@ void main() {
         expect(n, contains(t), reason: t);
       }
       expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.0.4+26'));
+    });
+
+    test('note de version 5.0.5 (demande 73 : msgAppli du refus 423)', () {
+      final n = _lire('docs/NOTE_VERSION_5.0.5.md');
+      for (final t in ['5.0.5+27', '423', 'horlogeBloquee', 'msgAppli', 'msg', 'Mettre à jour', '936be80',
+        'Opération refusée : l\'heure du serveur Prestige est fausse', 'en attente d\'envoi', 'sans doublon']) {
+        expect(n, contains(t), reason: t);
+      }
+      expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.0.5+27'));
     });
   });
 }

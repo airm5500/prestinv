@@ -206,10 +206,16 @@ class ApiService implements SaisieServeur {
   static const messageHorlogeParDefaut = 'Opération refusée par le serveur (code 423).';
 
   /// Message du serveur (tel quel) si [r] est le refus « heure du serveur fausse », sinon null.
+  ///
+  /// 5.0.5 (demande 73, serveur du 29/10) : le serveur ajoute `msgAppli`, message destiné aux applications (le
+  /// `msg` parle du bouton « Mettre à jour », qui n'existe que sur le web) : `msgAppli` s'il est présent et non vide,
+  /// sinon `msg` (ou `message`) comme avant, sinon le message par défaut.
   static String? horlogeBloquee(http.Response r) {
     if (r.statusCode != codeHorlogeBloquee) return null;
     final d = _json(r);
     if (d is Map) {
+      final appli = '${d['msgAppli'] ?? ''}'.trim();
+      if (appli.isNotEmpty) return appli;
       final m = '${d['msg'] ?? d['message'] ?? ''}'.trim();
       if (m.isNotEmpty) return m;
     }

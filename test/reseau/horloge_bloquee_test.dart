@@ -20,6 +20,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:prestinv/api/api_service.dart';
 import 'package:prestinv/collecte/versement.dart';
 import 'package:prestinv/models/collected_item.dart';
@@ -36,6 +37,9 @@ import '../support/faux_serveur_prestige.dart';
 /// Message du serveur (forme exacte de HorlogeBlocageFilter, plan du 24/11).
 const _msg = 'Opération refusée : l\'heure du serveur est fausse. Faites « Mettre à jour » ou appelez '
     'l\'administrateur pour remettre l\'heure dans Windows.';
+
+/// 5.0.5 — Demande 73 : message destiné aux applications (forme exacte du serveur du 29/10, commit 936be80).
+const _msgAppli = 'Opération refusée : l\'heure du serveur Prestige est fausse. Demandez à l\'administrateur de la remettre à l\'heure.';
 
 ReponseScriptee _refus423() => ReponseScriptee.json({'success': false, 'horlogeBloquee': true, 'msg': _msg}, code: 423);
 
@@ -346,6 +350,121 @@ void main() {
       serveur.scripter('licence/save/CLE-FICTIVE', _refus423(), methode: 'POST');
       await expectLater(ApiService(baseUrl: base).saveLicense('CLE-FICTIVE'), throwsA(predicate((e) => e.toString() == _msg)));
     });
+  });
+
+  // 5.0.5 — Demande 73 (serveur du 29/10, commit 936be80) : le refus 423 porte aussi `msgAppli`, message destiné aux
+  // applications (`msg` parle du bouton « Mettre à jour », qui n'existe que sur le web). `msgAppli` s'il est présent
+  // et non vide, sinon `msg` comme en 5.0.4 ; tout le reste inchangé (saisie gardée, espacement, journal sans message).
+  group('Demande 73 : msgAppli (présent → affiché ; vide ou absent → msg)', () {
+    final variantes = <String, (Map<String, Object?>, String)>{
+      'présent': ({'success': false, 'horlogeBloquee': true, 'msg': _msg, 'msgAppli': _msgAppli}, _msgAppli),
+      'vide': ({'success': false, 'horlogeBloquee': true, 'msg': _msg, 'msgAppli': ''}, _msg),
+      'blanc': ({'success': false, 'horlogeBloquee': true, 'msg': _msg, 'msgAppli': '   '}, _msg),
+      'null': ({'success': false, 'horlogeBloquee': true, 'msg': _msg, 'msgAppli': null}, _msg),
+      'absent': ({'success': false, 'horlogeBloquee': true, 'msg': _msg}, _msg),
+    };
+
+    void journalSansAucunMessage() {
+      journalSansMessage();
+      final tout = journalLignes.join('\n');
+      expect(tout, isNot(contains('Prestige est fausse')), reason: 'msgAppli n\'est pas journalisé');
+      expect(tout, isNot(contains('Demandez à l\'administrateur')));
+      expect(tout, contains('423'), reason: 'le journal garde le code');
+    }
+
+    test('ApiService.horlogeBloquee : msgAppli, sinon msg, sinon message par défaut', () {
+      http.Response r(Object corps) => http.Response.bytes(utf8.encode(json.encode(corps)), 423, headers: {'content-type': 'application/json'});
+      for (final v in variantes.entries) {
+        expect(ApiService.horlogeBloquee(r(v.value.$1)), v.value.$2, reason: v.key);
+      }
+      expect(ApiService.horlogeBloquee(r({'success': false, 'horlogeBloquee': true, 'msgAppli': _msgAppli})), _msgAppli,
+          reason: 'msgAppli seul');
+      expect(ApiService.horlogeBloquee(r({'success': false, 'horlogeBloquee': true, 'msgAppli': ''})), ApiService.messageHorlogeParDefaut,
+          reason: 'ni msgAppli ni msg');
+      final autre = http.Response.bytes(utf8.encode(json.encode(variantes['présent']!.$1)), 409);
+      expect(ApiService.horlogeBloquee(autre), isNull, reason: 'autre code que 423 : inchangé');
+    });
+
+    for (final v in variantes.entries) {
+      final (corps, attendu) = v.value;
+      ReponseScriptee refus() => ReponseScriptee.json(corps, code: 423);
+      final affiche = attendu == _msgAppli ? 'msgAppli' : 'msg';
+
+      test('${v.key} — PUT details (file) : gardée, motif et bandeau = $affiche, reprise espacée, envoi sans doublon', () async {
+        final q = await ouvrir();
+        await saisir(q, ids[0], 7);
+        await saisir(q, ids[1], 3);
+        serveur.scripter('details', refus(), methode: 'PUT');
+        final b = await q.envoyer();
+        expect(b.envoyees, 0);
+        expect(b.refusees, 0, reason: 'jamais « refusée »');
+        expect(b.interruption, attendu);
+        expect(q.enAttente(), 2);
+        expect(q.ligne('INV1', ids[0])!.motif, attendu);
+        expect(q.messageAttenteServeur, '2 saisies en attente d\'envoi. $attendu');
+        expect(q.derniereErreur, attendu);
+        expect(q.horlogeServeurBloquee, isTrue);
+        expect(q.serveurInjoignable, isFalse);
+        expect(serveur.recues('details', methode: 'PUT'), hasLength(1), reason: 'envoi groupé arrêté au premier refus');
+        for (var tour = 0; tour < 40; tour++) {
+          await q.repriseAutomatique();
+        }
+        final essais = serveur.recues('details', methode: 'PUT').length;
+        expect(essais, lessThanOrEqualTo(9), reason: 'espacement inchangé ($essais essais)');
+        expect(q.enAttente(), 2);
+        journalSansAucunMessage();
+        serveur.oublierScripts();
+        await q.relancer();
+        expect(q.enAttente(), 0);
+        expect(serveur.catalogue.puts, [(ids[0], 7), (ids[1], 3)]);
+      });
+
+      test('${v.key} — envoi d\'une ligne (mode Direct) et corrections Écarts / Restants : $affiche', () async {
+        final q = await ouvrir();
+        await saisir(q, ids[0], 2);
+        serveur.scripter('details', refus(), methode: 'PUT');
+        final r = await q.envoyerLigne('INV1', ids[0]);
+        expect(r.type, ResultatEnvoi.horlogeBloquee);
+        expect(r.message, attendu);
+        expect(q.messageAttenteServeur, '1 saisie en attente d\'envoi. $attendu');
+        final m = messageEchecCorrection(r);
+        expect(m, startsWith(attendu));
+        expect(m, contains('Gardée sur l\'appareil'));
+        jamaisEnPanne(m);
+      });
+
+      test('${v.key} — POST ligne/quantite : $affiche, pas de repli sur PUT', () async {
+        serveur.scripter('ligne/quantite', refus(), methode: 'POST');
+        final r = await ApiService(baseUrl: base).poserQuantiteSession(ids[0], 6);
+        expect(r.type, ResultatEnvoi.horlogeBloquee);
+        expect(r.message, attendu);
+        expect(serveur.recues('details', methode: 'PUT'), isEmpty);
+        journalSansAucunMessage();
+      });
+
+      test('${v.key} — versement en lot : lot gardé, $affiche', () async {
+        serveur.serveurRecent = true;
+        ApiService.noterServeur(base, recent: true);
+        serveur.scripter('versement', refus(), methode: 'POST');
+        final r = await ApiService(baseUrl: base)
+            .verserLot('INV1', cle: 'V-FICTIF-73', ajouter: true, lignes: [(serveur.catalogue.produits[0].cip, 2)]);
+        expect(r.issue, IssueVersementLot.horlogeBloquee);
+        expect(r.message, attendu);
+        expect(serveur.catalogue.versementsLot, isEmpty);
+        journalSansAucunMessage();
+      });
+
+      test('${v.key} — création d\'inventaire, produits retenus, licence : $affiche', () async {
+        serveur.scripter('creation', refus(), methode: 'POST');
+        expect((await ApiService(baseUrl: base).creerInventaire('Inventaire fictif', 'Emplacement')).message, attendu);
+        expect(serveur.catalogue.creations, isEmpty);
+        serveur.scripter('lignes/retenue', refus(), methode: 'POST');
+        await expectLater(ApiService(baseUrl: base).retenirProduits('INV1', ['FAM-FICTIF-1']),
+            throwsA(isA<ApiLoadException>().having((e) => e.message, 'message', attendu)));
+        serveur.scripter('licence/save/CLE-FICTIVE', refus(), methode: 'POST');
+        await expectLater(ApiService(baseUrl: base).saveLicense('CLE-FICTIVE'), throwsA(predicate((e) => e.toString() == attendu)));
+      });
+    }
   });
 
   group('GET /horloge/public (sans session) : bandeau de l\'écran de connexion', () {
