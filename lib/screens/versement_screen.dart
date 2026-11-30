@@ -138,23 +138,29 @@ class _VersementScreenState extends State<VersementScreen> {
 
   Future<void> _confirmerReprise() async {
     final v = widget.reprise!;
-    final ok = await showDialog<bool>(
+    // 5.1.1 : lignes « Ajouter » gardées (quantité déjà comptée non communiquée) → bascule en « Remplacer » proposée.
+    final bascule = v.mode == ModeDejaCompte.ajouter && v.lotEnCours == null && v.quantiteNonCommuniquee.isNotEmpty;
+    final ok = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Reprendre le versement'),
         content: Text('« ${v.inventaireLibelle} » : ${v.aReprendre.length} ligne(s) à reprendre '
-            '(${v.versees.length} déjà versée(s), elles ne sont pas renvoyées). Déjà comptés : ${v.mode.libelle}.'),
+            '(${v.versees.length} déjà versée(s), elles ne sont pas renvoyées). Déjà comptés : ${v.mode.libelle}.'
+            '${bascule ? '\n\n${v.quantiteNonCommuniquee.length} ligne(s) : $messageQuantiteNonCommuniquee' : ''}'),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Plus tard')),
-          ElevatedButton(key: const ValueKey('confirmer-reprise'), onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Reprendre')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop('non'), child: const Text('Plus tard')),
+          if (bascule)
+            TextButton(key: const ValueKey('reprise-remplacer'), onPressed: () => Navigator.of(ctx).pop('remplacer'), child: const Text('Reprendre en « Remplacer »')),
+          ElevatedButton(key: const ValueKey('confirmer-reprise'), onPressed: () => Navigator.of(ctx).pop('oui'), child: const Text('Reprendre')),
         ],
       ),
     );
     if (!mounted) return;
-    if (ok != true) {
+    if (ok != 'oui' && ok != 'remplacer') {
       Navigator.of(context).pop();
       return;
     }
+    if (ok == 'remplacer') v.passerEnRemplacer();
     await _executer(v);
   }
 

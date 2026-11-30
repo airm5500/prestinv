@@ -170,23 +170,28 @@ class _NvVersementScreenState extends State<NvVersementScreen> {
 
   Future<void> _confirmerReprise() async {
     final v = widget.reprise!;
-    final ok = await nvDialogue<bool>(
+    // 5.1.1 : lignes « Ajouter » gardées (quantité déjà comptée non communiquée) → bascule en « Remplacer » proposée.
+    final bascule = v.mode == ModeDejaCompte.ajouter && v.lotEnCours == null && v.quantiteNonCommuniquee.isNotEmpty;
+    final ok = await nvDialogue<String>(
       context,
       icone: Icons.replay,
       ton: context.nv.info,
       titre: 'Reprendre le versement',
       message: '« ${v.inventaireLibelle} » : ${v.aReprendre.length} ligne(s) à reprendre '
-          '(${v.versees.length} déjà versée(s), elles ne sont pas renvoyées). Déjà comptés : ${v.mode.libelle}.',
-      boutons: const [
-        NvBouton('Plus tard', false, genre: NvGenre.secondaire),
-        NvBouton('Reprendre', true, genre: NvGenre.principal, key: ValueKey('confirmer-reprise')),
+          '(${v.versees.length} déjà versée(s), elles ne sont pas renvoyées). Déjà comptés : ${v.mode.libelle}.'
+          '${bascule ? '\n\n${v.quantiteNonCommuniquee.length} ligne(s) : $messageQuantiteNonCommuniquee' : ''}',
+      boutons: [
+        const NvBouton('Plus tard', 'non', genre: NvGenre.secondaire),
+        if (bascule) const NvBouton('Reprendre en « Remplacer »', 'remplacer', genre: NvGenre.secondaire, key: ValueKey('reprise-remplacer')),
+        const NvBouton('Reprendre', 'oui', genre: NvGenre.principal, key: ValueKey('confirmer-reprise')),
       ],
     );
     if (!mounted) return;
-    if (ok != true) {
+    if (ok != 'oui' && ok != 'remplacer') {
       Navigator.of(context).pop();
       return;
     }
+    if (ok == 'remplacer') v.passerEnRemplacer();
     await _executer(v);
   }
 

@@ -12,7 +12,12 @@ minimum_sunmi: 4.8.5+4
 |---|---|---|---|
 | 4.8.5 | 4 | à compléter | dernière version publiée connue |
 
-Version en préparation (pas encore publiée) : **5.1.0+28** (`pubspec.yaml`) : droits d'inventaire du serveur
+Version en préparation (pas encore publiée) : **5.1.1+29** (`pubspec.yaml`) : versement de la collecte en
+« Ajouter » avec un compte qui ne voit pas la quantité déjà comptée : ces lignes ne sont jamais envoyées (elles
+restent à verser, bascule « Reprendre en « Remplacer » » possible) ; quantité connue : inchangé (voir
+`docs/NOTE_VERSION_5.1.1.md`).
+
+Avant : **5.1.0+28** : droits d'inventaire du serveur
 (demande 75 partie B, serveur du 30/11) : « Afficher le stock théorique », « Cumul de quantité », « Masquer la quantité
 déjà comptée » définis sur le serveur (lecture seule) ; quantités masquées par le serveur jamais lues comme 0 (écrans,
 PDF / CSV) ; cumul et quantité déjà comptée non communiquée : « Remplacer » seul ; création selon `creerInventaire` ;

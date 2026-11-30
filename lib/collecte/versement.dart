@@ -46,6 +46,10 @@ enum ModeDejaCompte {
   const ModeDejaCompte(this.libelle, this.aide);
 }
 
+/// 5.1.1 — motif d'une ligne gardée en attente (mode « Ajouter », quantité déjà comptée non communiquée).
+const messageQuantiteNonCommuniquee =
+    'Quantité déjà comptée non communiquée par le serveur : à verser en « Remplacer » ou par un compte autorisé.';
+
 enum EtatLigneVersement {
   /// Pas encore traitée (ou à reprendre).
   aVerser,
@@ -140,7 +144,8 @@ class Versement {
   final String id;
   final String inventaireId;
   final String inventaireLibelle;
-  final ModeDejaCompte mode;
+  /// Mode des produits déjà comptés. 5.1.1 : peut passer de « Ajouter » à « Remplacer » ([passerEnRemplacer]).
+  ModeDejaCompte mode;
   final DateTime debut;
   DateTime? fin;
   StatutVersement statut;
@@ -169,6 +174,23 @@ class Versement {
   });
 
   Iterable<LigneVersement> _en(EtatLigneVersement e) => lignes.where((l) => l.etat == e);
+
+  /// 5.1.1 — Lignes gardées en attente : mode « Ajouter » et quantité déjà comptée non communiquée par le serveur.
+  List<LigneVersement> get quantiteNonCommuniquee => aReprendre.where((l) => l.raison == messageQuantiteNonCommuniquee).toList();
+
+  /// 5.1.1 — Bascule ce versement en « Remplacer » (lignes déjà versées : inchangées, jamais renvoyées). Refusé
+  /// pendant un lot sans réponse (il est renvoyé à l'identique, même clé). Renvoie vrai si la bascule est faite.
+  bool passerEnRemplacer() {
+    if (mode != ModeDejaCompte.ajouter || lotEnCours != null) return false;
+    mode = ModeDejaCompte.remplacer;
+    for (final l in quantiteNonCommuniquee) {
+      l
+        ..quantiteCible = null
+        ..quantiteExistante = null
+        ..raison = null;
+    }
+    return true;
+  }
 
   List<LigneVersement> get versees => _en(EtatLigneVersement.versee).toList();
   List<LigneVersement> get nouvelles => versees.where((l) => !l.dejaComptee).toList();
@@ -439,6 +461,28 @@ class MoteurVersement {
       avancer(l.nom.isEmpty ? l.cip : l.nom);
       final ligneId = l.ligneId!;
       final locale = queue.ligne(v.inventaireId, ligneId);
+
+      // 5.1.1 : « Ajouter » à une quantité déjà comptée NON COMMUNIQUÉE par le serveur (champ absent) est
+      // impossible : la ligne n'est JAMAIS envoyée (le PUT remplacerait le comptage par la seule collecte) ; elle
+      // reste à verser, avec le motif, sans bloquer les autres lignes. Total déjà calculé sur une quantité connue
+      // (quantiteExistante), ou déjà confirmé par le serveur : inchangé.
+      final pLigne = parId[ligneId];
+      final parLotLigne = verseesLot[ligneId];
+      if (v.mode == ModeDejaCompte.ajouter &&
+          pLigne != null &&
+          pLigne.compteQuantiteMasquee &&
+          (parLotLigne == null || identical(parLotLigne, l)) &&
+          !(locale != null && locale.enAttente) &&
+          (l.quantiteCible == null || l.quantiteExistante == null) &&
+          !(l.quantiteCible != null && locale != null && locale.envoyee && locale.quantiteEnvoyee == l.quantiteCible && locale.origine == OrigineSaisie.versement)) {
+        l
+          ..etat = EtatLigneVersement.aVerser
+          ..quantiteCible = null
+          ..raison = messageQuantiteNonCommuniquee;
+        await enregistrer(v);
+        fait++;
+        continue;
+      }
 
       // Quantité TOTALE calculée une seule fois (une reprise renvoie la même valeur).
       if (l.quantiteCible == null) {

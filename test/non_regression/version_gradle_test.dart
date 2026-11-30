@@ -51,12 +51,12 @@ void main() {
     test('l\'expression de Gradle appliquée au vrai pubspec.yaml donne la version attendue de l\'APK', () {
       final (nom, numero) = _versionApk(_expressionGradle(gradle), pubspec, {});
       expect('$nom+$numero', version);
-      expect('$nom+$numero', '5.1.0+28');
+      expect('$nom+$numero', '5.1.1+29');
     });
 
     test('local.properties périmé (4.10.0+36) : ignoré, la version vient de pubspec.yaml', () {
       final perime = {'flutter.versionName': '4.10.0', 'flutter.versionCode': '36'};
-      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.1.0', 28));
+      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.1.1', 29));
     });
 
     test('repli : pubspec.yaml absent ou sans « version: X.Y.Z+N » → valeurs de Flutter', () {
@@ -140,6 +140,16 @@ void main() {
         expect(n, contains(t), reason: t);
       }
       expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.1.0+28'));
+    });
+
+    test('note de version 5.1.1 (versement « Ajouter », quantité déjà comptée non communiquée : jamais envoyée)', () {
+      final n = _lire('docs/NOTE_VERSION_5.1.1.md');
+      for (final t in ['5.1.1+29', 'efa7336', 'Ajouter', 'Remplacer', 'quantiteSaisie',
+        'Quantité déjà comptée non communiquée par le serveur : à verser en « Remplacer » ou par un compte autorisé.',
+        'Reprendre en « Remplacer »', 'inchangé']) {
+        expect(n, contains(t), reason: t);
+      }
+      expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.1.1+29'));
     });
   });
 }
