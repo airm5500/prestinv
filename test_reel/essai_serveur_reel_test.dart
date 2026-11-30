@@ -56,7 +56,10 @@ void main() {
     final produits = await api.fetchProducts(inv.id, rayons.first.id);
     noter('${rayons.length} emplacement(s), ${produits.length} produit(s) dans « ${rayons.first.libelle} »');
     final cible = produits.firstWhere((p) => p.id == ligneTest);
-    final origine = cible.quantiteSaisie;
+    // 5.1.0 : un compte sans P_INVENTAIRE_VOIR_DEJA_COMPTE ne reçoit pas la quantité : impossible de la remettre.
+    final origineLue = cible.quantiteSaisie;
+    if (origineLue == null) fail('compte d\'essai sans le droit « voir la quantité déjà comptée » : utilisez un compte qui l\'a');
+    final origine = origineLue;
     noter('ligne de test ${cible.id} « ${cible.produitName} » : quantité d\'origine $origine, comptée : ${cible.dtUpdated != null}');
 
     // 3. Inventaires ouverts (contrôle « inventaire clôturé »)

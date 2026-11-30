@@ -347,7 +347,7 @@ class FauxServeurPrestige {
     }
     final session = 'JSESSIONID=essai-${++_numeroSession}';
     _sessions.add(session);
-    return _json(utilisateurFictif(login, typeAccueil: typeAccueil, droitCreation: droitCreation),
+    return _json(utilisateurFictif(login, typeAccueil: typeAccueil, droitCreation: droitCreation, droitsInventaire: catalogue.droitsInventaire),
         entetes: {'set-cookie': '$session; Path=/prestige; HttpOnly'});
   }
 }

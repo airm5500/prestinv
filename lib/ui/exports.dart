@@ -87,6 +87,8 @@ class NvExports {
   static String csvSaisies(List<Product> ps) {
     final b = StringBuffer()..writeln('code_cip;quantite');
     for (final p in ps) {
+      // Quantité non communiquée (5.1.0) : ligne non exportée plutôt qu'un « 0 » ou « null ».
+      if (p.quantiteSaisie == null) continue;
       b.writeln('${p.produitCip};${p.quantiteSaisie}');
     }
     return b.toString();
@@ -96,6 +98,7 @@ class NvExports {
   static String csvRecap(List<Product> ps) {
     final b = StringBuffer();
     for (final p in ps) {
+      if (p.quantiteSaisie == null) continue; // non communiquée (5.1.0) : jamais « 0 »
       b.writeln('${p.produitCip},${p.quantiteSaisie}');
     }
     return b.toString();
@@ -113,17 +116,21 @@ class NvExports {
   /// Écarts (nouveau : export du tableau tablette) : « code_cip;designation;theorique;compte;ecart;valeur ».
   /// Réglages appliqués (4.13) : stock théorique masqué ([theoVisible] faux) → colonne « theorique »
   /// retirée ; quantité déjà comptée masquée ([compteVisible] faux) → colonne « compte » retirée.
+  /// 5.1.0 (demande 75) : quantité non communiquée par le serveur → colonne retirée (« ecart » et « valeur »
+  /// aussi s'il manque l'une des deux quantités) — jamais de 0 ni d'écart calculé sur une valeur absente.
   static String csvEcarts(List<Product> ps, {bool theoVisible = true, bool compteVisible = true}) {
-    final b = StringBuffer()..writeln(['code_cip', 'designation', if (theoVisible) 'theorique', if (compteVisible) 'compte', 'ecart', 'valeur'].join(';'));
+    final c = ColonnesQuantites.pour(ps, theoVisible: theoVisible, compteVisible: compteVisible);
+    final b = StringBuffer()
+      ..writeln(['code_cip', 'designation', if (c.theo) 'theorique', if (c.compte) 'compte', if (c.ecart) 'ecart', if (c.ecart) 'valeur'].join(';'));
     for (final p in ps) {
-      final e = p.quantiteSaisie - p.quantiteInitiale;
+      final e = p.ecart;
       b.writeln([
         p.produitCip,
         p.produitName.replaceAll(';', ','),
-        if (theoVisible) '${p.quantiteInitiale}',
-        if (compteVisible) '${p.quantiteSaisie}',
-        '$e',
-        '${(e * p.produitPrixAchat).round()}',
+        if (c.theo) '${p.quantiteInitiale}',
+        if (c.compte) '${p.quantiteSaisie}',
+        if (c.ecart) '$e',
+        if (c.ecart) '${(e! * p.produitPrixAchat).round()}',
       ].join(';'));
     }
     return b.toString();
@@ -133,21 +140,26 @@ class NvExports {
 
   /// Lignes du tableau des écarts (en-tête compris), réglages de masquage appliqués : sans les colonnes
   /// « Stock Théo. » ([theoVisible] faux) et « Stock Corrigé » ([compteVisible] faux).
-  static List<List<String>> tableauEcarts(List<Product> ps, {bool theoVisible = true, bool compteVisible = true}) => [
-        ['CIP', 'Désignation', if (theoVisible) 'Stock Théo.', if (compteVisible) 'Stock Corrigé', 'Écart'],
-        ...ps.map((p) => [
-              p.produitCip,
-              p.produitName,
-              if (theoVisible) '${p.quantiteInitiale}',
-              if (compteVisible) '${p.quantiteSaisie}',
-              '${p.quantiteSaisie - p.quantiteInitiale}',
-            ]),
-      ];
+  /// 5.1.0 : colonnes dont la quantité n'est pas communiquée retirées (voir [ColonnesQuantites]).
+  static List<List<String>> tableauEcarts(List<Product> ps, {bool theoVisible = true, bool compteVisible = true}) {
+    final c = ColonnesQuantites.pour(ps, theoVisible: theoVisible, compteVisible: compteVisible);
+    return [
+      ['CIP', 'Désignation', if (c.theo) 'Stock Théo.', if (c.compte) 'Stock Corrigé', if (c.ecart) 'Écart'],
+      ...ps.map((p) => [
+            p.produitCip,
+            p.produitName,
+            if (c.theo) '${p.quantiteInitiale}',
+            if (c.compte) '${p.quantiteSaisie}',
+            if (c.ecart) '${p.ecart}',
+          ]),
+    ];
+  }
 
   static Future<Uint8List> pdfEcarts(String titre, List<Product> ps, {bool theoVisible = true, bool compteVisible = true}) {
     final data = tableauEcarts(ps, theoVisible: theoVisible, compteVisible: compteVisible);
     final n = data.first.length;
-    final largeurs = [2.0, 5.0, if (theoVisible) 1.5, if (compteVisible) 1.5, 1.0];
+    final c = ColonnesQuantites.pour(ps, theoVisible: theoVisible, compteVisible: compteVisible);
+    final largeurs = [2.0, 5.0, if (c.theo) 1.5, if (c.compte) 1.5, if (c.ecart) 1.0];
     final doc = pw.Document();
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
@@ -168,16 +180,33 @@ class NvExports {
 
   /// Lignes du tableau du récapitulatif (en-tête compris) ; « Théo » remplacé par *** si le stock
   /// théorique est masqué (réglage « Afficher le stock théorique »).
-  static List<List<String>> tableauRecap(List<Product> ps, {bool theoVisible = true}) => [
-        ['CIP', 'Désignation', 'Ecart', 'Rayon', 'Théo', 'Valorisation'],
-        ...ps.map((p) {
-          final e = p.quantiteSaisie - p.quantiteInitiale;
-          return [p.produitCip, p.produitName, '$e', '${p.quantiteSaisie}', theoVisible ? '${p.quantiteInitiale}' : '***', _monnaie.format(e * p.produitPrixAchat)];
-        }),
-      ];
+  /// 5.1.0 (demande 75) : quantité non communiquée par le serveur pour au moins une ligne → colonnes retirées
+  /// (« Rayon » = compté ; « Théo » ; « Ecart » et « Valorisation » s'il manque l'une des deux) — jamais 0.
+  static List<List<String>> tableauRecap(List<Product> ps, {bool theoVisible = true}) {
+    final c = ColonnesQuantites.pour(ps);
+    final theo = ps.every((p) => p.stockTheoriqueConnu);
+    return [
+      ['CIP', 'Désignation', if (c.ecart) 'Ecart', if (c.compte) 'Rayon', if (theo) 'Théo', if (c.ecart) 'Valorisation'],
+      ...ps.map((p) {
+        final e = p.ecart;
+        return [
+          p.produitCip,
+          p.produitName,
+          if (c.ecart) '$e',
+          if (c.compte) '${p.quantiteSaisie}',
+          if (theo) theoVisible ? '${p.quantiteInitiale}' : '***',
+          if (c.ecart) _monnaie.format(e! * p.produitPrixAchat),
+        ];
+      }),
+    ];
+  }
 
+  /// [achat], [vente], [ecart] : null = non calculable (quantité non communiquée) → ligne de total omise.
   static Future<Uint8List> pdfRecap(String rayon, List<Product> ps,
-      {required double achat, required double vente, required double ecart, bool theoVisible = true}) {
+      {required double? achat, required double? vente, required double? ecart, bool theoVisible = true}) {
+    final data = tableauRecap(ps, theoVisible: theoVisible);
+    final entetes = data.first;
+    const largeurs = {'CIP': 1.5, 'Désignation': 6.0, 'Ecart': 0.8, 'Rayon': 0.8, 'Théo': 0.8, 'Valorisation': 1.5};
     final doc = pw.Document();
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
@@ -189,31 +218,20 @@ class NvExports {
       ),
       build: (_) => [
         pw.TableHelper.fromTextArray(
-          data: tableauRecap(ps, theoVisible: theoVisible),
+          data: data,
           headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9),
           cellStyle: const pw.TextStyle(fontSize: 9),
-          cellAlignments: {
-            0: pw.Alignment.centerLeft,
-            1: pw.Alignment.centerLeft,
-            2: pw.Alignment.centerRight,
-            3: pw.Alignment.centerRight,
-            4: pw.Alignment.centerRight,
-            5: pw.Alignment.centerRight,
-          },
-          columnWidths: {
-            0: const pw.FlexColumnWidth(1.5),
-            1: const pw.FlexColumnWidth(6),
-            2: const pw.FlexColumnWidth(0.8),
-            3: const pw.FlexColumnWidth(0.8),
-            4: const pw.FlexColumnWidth(0.8),
-            5: const pw.FlexColumnWidth(1.5),
-          },
+          cellAlignments: {for (var i = 0; i < entetes.length; i++) i: i < 2 ? pw.Alignment.centerLeft : pw.Alignment.centerRight},
+          columnWidths: {for (var i = 0; i < entetes.length; i++) i: pw.FlexColumnWidth(largeurs[entetes[i]] ?? 1.0)},
         ),
         pw.Divider(height: 30),
-        pw.Text('Total Achat: ${_monnaie.format(achat)}'),
-        pw.Text('Total Vente: ${_monnaie.format(vente)}'),
-        pw.Text('Total Écart Valorisé: ${_monnaie.format(ecart)}',
-            style: pw.TextStyle(color: ecart >= 0 ? PdfColors.green : PdfColors.red, fontWeight: pw.FontWeight.bold)),
+        if (achat != null) pw.Text('Total Achat: ${_monnaie.format(achat)}'),
+        if (vente != null) pw.Text('Total Vente: ${_monnaie.format(vente)}'),
+        if (ecart != null)
+          pw.Text('Total Écart Valorisé: ${_monnaie.format(ecart)}',
+              style: pw.TextStyle(color: ecart >= 0 ? PdfColors.green : PdfColors.red, fontWeight: pw.FontWeight.bold)),
+        if (achat == null || ecart == null)
+          pw.Text('Quantités non communiquées par le serveur : totaux correspondants non calculés.', style: const pw.TextStyle(fontSize: 10)),
       ],
     ));
     return doc.save();
@@ -319,17 +337,19 @@ class NvExports {
   static Future<Uint8List> pdfAnalyse({
     required String inventaire,
     required String emplacement,
-    required double avant,
-    required double apres,
+    required double? avant,
+    required double? apres,
     required int positifs,
     required int negatifs,
     required int corrects,
     Uint8List? graphique,
     bool avantVisible = true,
+    bool ecartsConnus = true,
   }) {
     final total = positifs + negatifs + corrects;
     String pct(int n) => '${(total > 0 ? n / total * 100 : 0).toStringAsFixed(1)}%';
-    final ecart = apres - avant;
+    // 5.1.0 : valeur non calculable (quantité non communiquée par le serveur) → « — » et pas d'écart.
+    final ecart = ecartsConnus && avant != null && apres != null ? apres - avant : null;
     final doc = pw.Document();
     doc.addPage(pw.Page(
       pageFormat: PdfPageFormat.a4,
@@ -340,10 +360,14 @@ class NvExports {
         pw.Text('Emplacement: $emplacement'),
         pw.Divider(height: 20, thickness: 1),
         pw.Header(level: 1, text: 'Valorisation de l\'inventaire'),
-        pw.Text('Valeur Avant: ${avantVisible ? _monnaie.format(avant) : '***'}'),
-        pw.Text('Valeur Après: ${_monnaie.format(apres)}'),
-        pw.Text('Écart Total: ${_monnaie.format(ecart)}', style: pw.TextStyle(color: ecart >= 0 ? PdfColors.green : PdfColors.red, fontWeight: pw.FontWeight.bold)),
+        pw.Text('Valeur Avant: ${!avantVisible ? '***' : avant == null ? 'non communiquée' : _monnaie.format(avant)}'),
+        pw.Text('Valeur Après: ${apres == null ? 'non communiquée' : _monnaie.format(apres)}'),
+        if (ecart != null)
+          pw.Text('Écart Total: ${_monnaie.format(ecart)}', style: pw.TextStyle(color: ecart >= 0 ? PdfColors.green : PdfColors.red, fontWeight: pw.FontWeight.bold))
+        else
+          pw.Text('Écarts non calculables : stock théorique ou quantité déjà comptée non communiqués par le serveur.'),
         pw.SizedBox(height: 20),
+        if (ecartsConnus) ...[
         pw.Header(level: 1, text: 'Répartition des Écarts (Quantité d\'articles)'),
         if (graphique != null) pw.Center(child: pw.SizedBox(width: 250, height: 250, child: pw.Image(pw.MemoryImage(graphique)))),
         pw.SizedBox(height: 20),
@@ -361,6 +385,7 @@ class NvExports {
             ['Stocks Corrects', '$corrects', pct(corrects)],
           ],
         ),
+        ],
       ]),
     ));
     return doc.save();

@@ -42,9 +42,10 @@ class RecapScreen extends StatefulWidget {
 class _RecapScreenState extends State<RecapScreen> {
   late Future<List<Product>> _productsFuture;
   // Variables d'état pour stocker les totaux calculés
-  double _totalAchat = 0;
-  double _totalVente = 0;
-  double _totalEcartValorise = 0;
+  // 5.1.0 (demande 75) : null = non calculable (quantité non communiquée par le serveur), jamais 0.
+  double? _totalAchat = 0;
+  double? _totalVente = 0;
+  double? _totalEcartValorise = 0;
   late ApiService _apiService;
 
   // Variable pour empêcher le double-clic et le plantage ANR
@@ -83,11 +84,12 @@ class _RecapScreenState extends State<RecapScreen> {
 
   /// Calcule tous les totaux nécessaires pour l'écran.
   void _calculateTotals(List<Product> products) {
-    double tempAchat = 0, tempVente = 0, tempEcart = 0;
+    double? tempAchat = 0, tempVente = 0, tempEcart = 0;
     for (var product in products) {
-      tempAchat += product.quantiteSaisie * product.produitPrixAchat;
-      tempVente += product.quantiteSaisie * product.produitPrixUni;
-      tempEcart += (product.quantiteSaisie - product.quantiteInitiale) * product.produitPrixAchat;
+      final qs = product.quantiteSaisie, e = product.ecart;
+      tempAchat = qs == null || tempAchat == null ? null : tempAchat + qs * product.produitPrixAchat;
+      tempVente = qs == null || tempVente == null ? null : tempVente + qs * product.produitPrixUni;
+      tempEcart = e == null || tempEcart == null ? null : tempEcart + e * product.produitPrixAchat;
     }
     if (mounted) {
       setState(() {
@@ -129,21 +131,24 @@ class _RecapScreenState extends State<RecapScreen> {
 
       // Préparation des données pour le PDF
       // Changement des libellés : 'Ecart', 'Rayon', 'Machine'
+      // 5.1.0 : une quantité non communiquée par le serveur retire sa colonne (et Ecart / Valorisation).
+      final col = ColonnesQuantites.pour(products);
       final List<List<String>> tableData = [
-        ['CIP', 'Désignation', 'Ecart', 'Rayon', 'Théo', 'Valorisation'],
+        ['CIP', 'Désignation', if (col.ecart) 'Ecart', if (col.compte) 'Rayon', if (col.theo) 'Théo', if (col.ecart) 'Valorisation'],
         ...products.map((p) {
-          final ecart = p.quantiteSaisie - p.quantiteInitiale;
-          final valo = ecart * p.produitPrixAchat;
+          final ecart = p.ecart;
           return [
             p.produitCip,
             p.produitName,
-            ecart.toString(),
-            p.quantiteSaisie.toString(),
-            p.quantiteInitiale.toString(),
-            numberFormat.format(valo)
+            if (col.ecart) ecart.toString(),
+            if (col.compte) p.quantiteSaisie.toString(),
+            if (col.theo) p.quantiteInitiale.toString(),
+            if (col.ecart) numberFormat.format(ecart! * p.produitPrixAchat)
           ];
         })
       ];
+      final n = tableData.first.length;
+      const largeurs = {'CIP': 1.5, 'Désignation': 6.0, 'Ecart': 0.8, 'Rayon': 0.8, 'Théo': 0.8, 'Valorisation': 1.5};
 
       doc.addPage(
         pw.MultiPage(
@@ -160,28 +165,17 @@ class _RecapScreenState extends State<RecapScreen> {
               data: tableData,
               headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9),
               cellStyle: const pw.TextStyle(fontSize: 9),
-              cellAlignments: {
-                0: pw.Alignment.centerLeft, // CIP
-                1: pw.Alignment.centerLeft, // Désignation
-                2: pw.Alignment.centerRight, // Ecart
-                3: pw.Alignment.centerRight, // Rayon
-                4: pw.Alignment.centerRight, // Machine
-                5: pw.Alignment.centerRight // Val
-              },
+              cellAlignments: {for (var i = 0; i < n; i++) i: i < 2 ? pw.Alignment.centerLeft : pw.Alignment.centerRight},
               // Répartition intelligente de l'espace pour maximiser la Désignation
-              columnWidths: {
-                0: const pw.FlexColumnWidth(1.5), // CIP (assez pour 7 chiffres)
-                1: const pw.FlexColumnWidth(6),   // Désignation (MAXIMUM D'ESPACE)
-                2: const pw.FlexColumnWidth(0.8), // Ecart (petit)
-                3: const pw.FlexColumnWidth(0.8), // Rayon (petit)
-                4: const pw.FlexColumnWidth(0.8), // Machine (petit)
-                5: const pw.FlexColumnWidth(1.5), // Valorisation
-              },
+              columnWidths: {for (var i = 0; i < n; i++) i: pw.FlexColumnWidth(largeurs[tableData.first[i]] ?? 1.0)},
             ),
             pw.Divider(height: 30),
-            pw.Text('Total Achat: ${numberFormat.format(_totalAchat)}'),
-            pw.Text('Total Vente: ${numberFormat.format(_totalVente)}'),
-            pw.Text('Total Écart Valorisé: ${numberFormat.format(_totalEcartValorise)}', style: pw.TextStyle(color: _totalEcartValorise >= 0 ? PdfColors.green : PdfColors.red, fontWeight: pw.FontWeight.bold)),
+            if (_totalAchat != null) pw.Text('Total Achat: ${numberFormat.format(_totalAchat)}'),
+            if (_totalVente != null) pw.Text('Total Vente: ${numberFormat.format(_totalVente)}'),
+            if (_totalEcartValorise != null)
+              pw.Text('Total Écart Valorisé: ${numberFormat.format(_totalEcartValorise)}', style: pw.TextStyle(color: _totalEcartValorise! >= 0 ? PdfColors.green : PdfColors.red, fontWeight: pw.FontWeight.bold)),
+            if (_totalAchat == null || _totalEcartValorise == null)
+              pw.Text('Quantités non communiquées par le serveur : totaux correspondants non calculés.'),
           ],
         ),
       );
@@ -209,6 +203,7 @@ class _RecapScreenState extends State<RecapScreen> {
     final StringBuffer csvContent = StringBuffer();
     // Génération locale : CIP,Quantité
     for (final product in products) {
+      if (product.quantiteSaisie == null) continue; // 5.1.0 : non communiquée, jamais « 0 »
       csvContent.writeln('${product.produitCip},${product.quantiteSaisie}');
     }
     return csvContent.toString();
@@ -317,20 +312,21 @@ class _RecapScreenState extends State<RecapScreen> {
                 if (snapshot.hasError) return Center(child: Text('Erreur: ${snapshot.error}'));
                 if (!snapshot.hasData || snapshot.data!.isEmpty) return const Center(child: Text('Aucun produit à afficher.'));
                 final products = snapshot.data!;
+                final col = ColonnesQuantites.pour(products);
                 return SingleChildScrollView(
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: DataTable(
                       columnSpacing: 20,
-                      columns: const [
-                        DataColumn(label: Text('Désignation', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('Écart Qté'), numeric: true),
-                        DataColumn(label: Text('Stock Compté'), numeric: true),
-                        DataColumn(label: Text('Stock Théo.'), numeric: true),
-                        DataColumn(label: Text('Valorisation Écart', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
+                      columns: [
+                        const DataColumn(label: Text('Désignation', style: TextStyle(fontWeight: FontWeight.bold))),
+                        if (col.ecart) const DataColumn(label: Text('Écart Qté'), numeric: true),
+                        if (col.compte) const DataColumn(label: Text('Stock Compté'), numeric: true),
+                        if (col.theo) const DataColumn(label: Text('Stock Théo.'), numeric: true),
+                        if (col.ecart) const DataColumn(label: Text('Valorisation Écart', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
                       ],
                       rows: products.map((product) {
-                        final ecart = product.quantiteSaisie - product.quantiteInitiale;
+                        final ecart = product.ecart ?? 0;
                         final valorisationEcart = ecart * product.produitPrixAchat;
                         Color ecartColor = Colors.grey.shade700;
                         if (ecart > 0) {
@@ -339,10 +335,10 @@ class _RecapScreenState extends State<RecapScreen> {
 
                         return DataRow(cells: [
                           DataCell(ConstrainedBox(constraints: const BoxConstraints(maxWidth: 250), child: Text(product.produitName, overflow: TextOverflow.ellipsis))),
-                          DataCell(Text(ecart.toString(), style: TextStyle(color: ecartColor, fontWeight: FontWeight.bold))),
-                          DataCell(Text(product.quantiteSaisie.toString())),
-                          DataCell(Text(product.quantiteInitiale.toString())),
-                          DataCell(Text(numberFormat.format(valorisationEcart), style: TextStyle(color: ecartColor, fontWeight: FontWeight.bold))),
+                          if (col.ecart) DataCell(Text(ecart.toString(), style: TextStyle(color: ecartColor, fontWeight: FontWeight.bold))),
+                          if (col.compte) DataCell(Text(product.quantiteSaisie.toString())),
+                          if (col.theo) DataCell(Text(product.quantiteInitiale.toString())),
+                          if (col.ecart) DataCell(Text(numberFormat.format(valorisationEcart), style: TextStyle(color: ecartColor, fontWeight: FontWeight.bold))),
                         ]);
                       }).toList(),
                     ),
@@ -363,7 +359,7 @@ class _RecapScreenState extends State<RecapScreen> {
               children: [
                 _buildTotalColumn('Total Achat', _totalAchat, Colors.orange),
                 _buildTotalColumn('Total Vente', _totalVente, Colors.green),
-                _buildTotalColumn('Total Écart', _totalEcartValorise, _totalEcartValorise >= 0 ? Colors.blue : Colors.red),
+                _buildTotalColumn('Total Écart', _totalEcartValorise, (_totalEcartValorise ?? 0) >= 0 ? Colors.blue : Colors.red),
               ],
             ),
           )
@@ -372,12 +368,12 @@ class _RecapScreenState extends State<RecapScreen> {
     );
   }
 
-  Widget _buildTotalColumn(String label, double value, Color color) {
+  Widget _buildTotalColumn(String label, double? value, Color color) {
     return Column(
       children: [
         Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
-        Text(numberFormat.format(value), style: TextStyle(color: color, fontSize: 16, fontWeight: FontWeight.bold)),
+        Text(value == null ? '—' : numberFormat.format(value), style: TextStyle(color: color, fontSize: 16, fontWeight: FontWeight.bold)),
       ],
     );
   }

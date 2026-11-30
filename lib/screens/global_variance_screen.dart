@@ -284,16 +284,17 @@ class _GlobalVarianceScreenState extends State<GlobalVarianceScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        if (appConfig.showTheoreticalStock)
+                        // 5.1.0 : quantité non communiquée par le serveur → « *** », jamais « 0 ».
+                        if (appConfig.showTheoreticalStock && product.quantiteInitiale != null)
                           Text('Théo: ${product.quantiteInitiale}', style: const TextStyle(fontWeight: FontWeight.bold))
                         else
                           const Text('Théo: ***', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey)),
 
                         Text(
-                            'Saisi: ${product.quantiteSaisie}',
+                            'Saisi: ${qteTexte(product.quantiteSaisie, '***')}',
                             style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                color: (product.quantiteSaisie == product.quantiteInitiale) ? Colors.green : Colors.red
+                                color: product.ecart == null ? Colors.grey : (product.ecart == 0 ? Colors.green : Colors.red)
                             )
                         ),
                       ],
@@ -560,18 +561,18 @@ class _GlobalVarianceScreenState extends State<GlobalVarianceScreen> {
                 separatorBuilder: (ctx, i) => const Divider(height: 1),
                 itemBuilder: (ctx, i) {
                   final p = _displayedVariances[i];
-                  final ecart = p.quantiteSaisie - p.quantiteInitiale;
+                  final ecart = p.ecart; // 5.1.0 : null = non calculable (quantité non communiquée)
                   final isValidated = _correctedProductIds.contains(p.id); // Vérifie si on a cliqué sur OK pour ce produit
 
                   Color badgeColor;
                   Color badgeTextColor;
                   Color badgeBorderColor;
 
-                  if (ecart > 0) {
+                  if (ecart != null && ecart > 0) {
                     badgeColor = Colors.green.shade100;
                     badgeTextColor = Colors.green.shade800;
                     badgeBorderColor = Colors.green;
-                  } else if (ecart < 0) {
+                  } else if (ecart != null && ecart < 0) {
                     badgeColor = Colors.red.shade100;
                     badgeTextColor = Colors.red.shade800;
                     badgeBorderColor = Colors.red;
@@ -608,12 +609,12 @@ class _GlobalVarianceScreenState extends State<GlobalVarianceScreen> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            if (appConfig.showTheoreticalStock)
+                            if (appConfig.showTheoreticalStock && p.quantiteInitiale != null)
                               Text('Théo: ${p.quantiteInitiale}', style: const TextStyle(fontSize: 11, color: Colors.grey))
                             else
                               const Text('Théo: ***', style: TextStyle(fontSize: 11, color: Colors.grey)),
 
-                            Text('Saisi: ${p.quantiteSaisie}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            Text('Saisi: ${qteTexte(p.quantiteSaisie, '***')}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                           ],
                         ),
                         const SizedBox(width: 8),
@@ -627,7 +628,7 @@ class _GlobalVarianceScreenState extends State<GlobalVarianceScreen> {
                               border: Border.all(color: badgeBorderColor)
                           ),
                           child: Text(
-                            (ecart > 0) ? "+$ecart" : "$ecart",
+                            ecart == null ? '—' : ((ecart > 0) ? "+$ecart" : "$ecart"),
                             style: TextStyle(
                                 color: badgeTextColor,
                                 fontWeight: FontWeight.bold,

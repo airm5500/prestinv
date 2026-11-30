@@ -63,8 +63,9 @@ class _NvConfigScreenState extends State<NvConfigScreen> {
     _deconnexion.text = '${c.autoLogoutMinutes}';
     _chemin.text = c.networkExportPath;
     _rappel.text = '${c.sendReminderMinutes}';
-    _stock = c.showTheoreticalStock;
-    _cumul = c.isCumulEnabled;
+    // Valeurs de l'appareil (5.1.0 : celles du serveur ne sont jamais enregistrées sur l'appareil).
+    _stock = c.showTheoreticalStockAppareil;
+    _cumul = c.isCumulEnabledAppareil;
   }
 
   @override
@@ -167,6 +168,16 @@ class _NvConfigScreenState extends State<NvConfigScreen> {
       Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => InterfaceVersion.home()));
     }
   }
+
+  /// 5.1.0 (demande 75) — réglage défini sur le serveur : lecture seule (interrupteur désactivé).
+  Widget _reglageServeur(Key key, String titre, bool valeur) => SwitchListTile(
+        key: key,
+        contentPadding: EdgeInsets.zero,
+        title: Text(titre),
+        subtitle: const Text(texteDefiniSurServeur),
+        value: valeur,
+        onChanged: null,
+      );
 
   Widget _rubrique(String titre, IconData icon, List<Widget> enfants) => Padding(
         padding: const EdgeInsets.only(bottom: 14),
@@ -288,6 +299,11 @@ class _NvConfigScreenState extends State<NvConfigScreen> {
           _rubrique('Inventaire', Icons.inventory_2_outlined, [
             _nombre(_maxResult, 'Nombre d\'inventaires à afficher', (v) => SaisieInput.erreurEntier(v, 1, 100, 'Nombre d\'inventaires')),
             _nombre(_seuil, 'Seuil d\'alerte « grande quantité »', (v) => SaisieInput.erreurEntier(v, 1, SaisieInput.maxQuantite, 'Seuil')),
+            if (config.reglagesServeur) ...[
+              // 5.1.0 (demande 75) : serveur à jour → droits du compte, en lecture seule.
+              _reglageServeur(const ValueKey('nv-serveur-stock'), 'Afficher le stock théorique', config.showTheoreticalStock),
+              _reglageServeur(const ValueKey('nv-serveur-cumul'), 'Cumul de quantité', config.isCumulEnabled),
+            ] else ...[
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Afficher le stock théorique'),
@@ -302,9 +318,13 @@ class _NvConfigScreenState extends State<NvConfigScreen> {
               value: _cumul,
               onChanged: (v) => setState(() => _cumul = v),
             ),
+            ],
           ]),
           _rubrique('Réglages protégés', Icons.admin_panel_settings_outlined, [
             Text('Protégés par le code administrateur ; enregistrés dès le changement.', style: TextStyle(color: nv.gris, fontSize: 13)),
+            if (config.reglagesServeur)
+              _reglageServeur(const ValueKey('nv-masquer-deja-compte'), 'Masquer la quantité déjà comptée', config.masquerDejaCompte)
+            else ...[
             SwitchListTile(
               key: const ValueKey('nv-masquer-deja-compte'),
               contentPadding: EdgeInsets.zero,
@@ -313,6 +333,7 @@ class _NvConfigScreenState extends State<NvConfigScreen> {
               value: config.masquerDejaCompte,
               onChanged: (v) => _reglageProtege(masquer: v),
             ),
+            // 5.1.0 : serveur à jour → la création suit le seul droit « creerInventaire » (réglage retiré).
             SwitchListTile(
               key: const ValueKey('nv-creation-autres'),
               contentPadding: EdgeInsets.zero,
@@ -321,6 +342,7 @@ class _NvConfigScreenState extends State<NvConfigScreen> {
               value: config.creationAutresComptes,
               onChanged: (v) => _reglageProtege(creation: v),
             ),
+            ],
             SwitchListTile(
               key: const ValueKey('nv-scan-camera'),
               contentPadding: EdgeInsets.zero,

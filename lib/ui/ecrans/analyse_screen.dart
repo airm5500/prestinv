@@ -33,19 +33,28 @@ import 'package:provider/provider.dart';
 
 /// Bilan d'un emplacement (ou de tous) : mêmes règles que l'aperçu (écart = compté − théorique,
 /// valorisé au prix d'achat, sur toutes les lignes de l'emplacement).
+/// 5.1.0 (demande 75) : [enEcart] et [ecartValorise] null = non calculables (stock théorique ou quantité
+/// déjà comptée non communiqués par le serveur) — jamais calculés avec un 0.
 class BilanEmplacement {
   final int produits;
   final int comptes;
-  final int enEcart;
-  final double ecartValorise;
+  final int? enEcart;
+  final double? ecartValorise;
   const BilanEmplacement({required this.produits, required this.comptes, required this.enEcart, required this.ecartValorise});
 
   factory BilanEmplacement.de(List<Product> ps) {
-    var comptes = 0, enEcart = 0;
-    double v = 0;
+    var comptes = 0;
+    int? enEcart = 0;
+    double? v = 0;
     for (final p in ps) {
       if (p.dtUpdated != null) comptes++;
-      final e = p.quantiteSaisie - p.quantiteInitiale;
+      final e = p.ecart;
+      if (e == null) {
+        enEcart = null;
+        v = null;
+        continue;
+      }
+      if (enEcart == null || v == null) continue;
       if (e != 0) enEcart++;
       v += e * p.produitPrixAchat;
     }
@@ -55,10 +64,11 @@ class BilanEmplacement {
   static BilanEmplacement somme(Iterable<BilanEmplacement> bs) => BilanEmplacement(
         produits: bs.fold(0, (s, b) => s + b.produits),
         comptes: bs.fold(0, (s, b) => s + b.comptes),
-        enEcart: bs.fold(0, (s, b) => s + b.enEcart),
-        ecartValorise: bs.fold(0.0, (s, b) => s + b.ecartValorise),
+        enEcart: bs.any((b) => b.enEcart == null) ? null : bs.fold<int>(0, (s, b) => s + b.enEcart!),
+        ecartValorise: bs.any((b) => b.ecartValorise == null) ? null : bs.fold<double>(0.0, (s, b) => s + b.ecartValorise!),
       );
 }
+
 
 class NvAnalyseScreen extends StatefulWidget {
   /// Inventaire présélectionné (inventaire en cours).
@@ -216,22 +226,26 @@ class _NvAnalyseScreenState extends State<NvAnalyseScreen> {
     }, () => _choisirRayon(r));
   }
 
-  ({int pos, int neg, int ok, double avant, double apres}) get _stats {
+  /// 5.1.0 : [avant] null si un stock théorique n'est pas communiqué, [apres] si une quantité comptée ne
+  /// l'est pas ; [ecartsConnus] faux → répartition et écart total non calculés (jamais avec un 0).
+  ({int pos, int neg, int ok, double? avant, double? apres, bool ecartsConnus}) get _stats {
     var pos = 0, neg = 0, ok = 0;
-    double avant = 0, apres = 0;
+    double? avant = 0, apres = 0;
     for (final p in _produits) {
-      final e = p.quantiteSaisie - p.quantiteInitiale;
-      if (e > 0) {
+      final e = p.ecart;
+      if (e == null) {
+      } else if (e > 0) {
         pos++;
       } else if (e < 0) {
         neg++;
       } else {
         ok++;
       }
-      avant += p.quantiteInitiale * p.produitPrixAchat;
-      apres += p.quantiteSaisie * p.produitPrixAchat;
+      final qi = p.quantiteInitiale, qs = p.quantiteSaisie;
+      avant = qi == null || avant == null ? null : avant + qi * p.produitPrixAchat;
+      apres = qs == null || apres == null ? null : apres + qs * p.produitPrixAchat;
     }
-    return (pos: pos, neg: neg, ok: ok, avant: avant, apres: apres);
+    return (pos: pos, neg: neg, ok: ok, avant: avant, apres: apres, ecartsConnus: _produits.every((p) => p.ecart != null));
   }
 
   Future<void> _imprimer() async {
@@ -253,6 +267,7 @@ class _NvAnalyseScreenState extends State<NvAnalyseScreen> {
           positifs: s.pos,
           negatifs: s.neg,
           corrects: s.ok,
+          ecartsConnus: s.ecartsConnus,
           graphique: image,
           avantVisible: context.read<AppConfig>().showTheoreticalStock,
         ),
@@ -318,15 +333,21 @@ class _NvAnalyseScreenState extends State<NvAnalyseScreen> {
     final lus = [for (final r in _rayons) if (_parRayon[r.id] != null) BilanEmplacement.de(_parRayon[r.id]!)];
     final total = BilanEmplacement.somme(lus);
     final avancement = total.produits == 0 ? 0 : (total.comptes / total.produits * 100).round();
-    final couleurTotal = total.ecartValorise < 0 ? nv.manquant : (total.ecartValorise > 0 ? nv.surplus : nv.encre);
+    final ev = total.ecartValorise;
+    final couleurTotal = ev == null ? nv.encre : (ev < 0 ? nv.manquant : (ev > 0 ? nv.surplus : nv.encre));
     return [
       Row(children: [
-        Expanded(child: Chiffre('Écart total', francs(total.ecartValorise, signeExplicite: true), couleur: couleurTotal, key: const ValueKey('nv-analyse-total-ecart'))),
+        Expanded(
+            child: Chiffre('Écart total', ev == null ? '—' : francs(ev, signeExplicite: true), couleur: couleurTotal, key: const ValueKey('nv-analyse-total-ecart'))),
         const SizedBox(width: 8),
-        Expanded(child: Chiffre('Produits en écart', '${total.enEcart}', key: const ValueKey('nv-analyse-total-produits'))),
+        Expanded(child: Chiffre('Produits en écart', qteTexte(total.enEcart), key: const ValueKey('nv-analyse-total-produits'))),
         const SizedBox(width: 8),
         Expanded(child: Chiffre('Avancement', '$avancement %')),
       ]),
+      if (lus.isNotEmpty && ev == null) ...[
+        const SizedBox(height: 8),
+        const Aide(texteEcartsNonCalculables, key: ValueKey('nv-analyse-ecarts-non-calculables')),
+      ],
       if (_calculTous) ...[
         const SizedBox(height: 10),
         Row(key: const ValueKey('nv-analyse-progression'), children: [
@@ -371,13 +392,16 @@ class _NvAnalyseScreenState extends State<NvAnalyseScreen> {
     final nv = context.nv;
     final ps = _parRayon[r.id];
     final b = ps == null ? null : BilanEmplacement.de(ps);
-    final couleur = b == null ? nv.gris : (b.ecartValorise < 0 ? nv.manquant : (b.ecartValorise > 0 ? nv.surplus : nv.gris));
+    final ev = b?.ecartValorise;
+    final couleur = ev == null ? nv.gris : (ev < 0 ? nv.manquant : (ev > 0 ? nv.surplus : nv.gris));
     return SoftCard(
       key: ValueKey('nv-analyse-ligne-${r.id}'),
       onTap: () => _voirRayon(r),
       semantique: b == null
           ? '${libelleRayon(r)}, pas encore lu'
-          : '${libelleRayon(r)}, ${b.enEcart} produits en écart, écart ${francs(b.ecartValorise, signeExplicite: true)}',
+          : ev == null
+              ? '${libelleRayon(r)}, écarts non calculables, ${b.comptes} sur ${b.produits} comptés'
+              : '${libelleRayon(r)}, ${b.enEcart} produits en écart, écart ${francs(ev, signeExplicite: true)}',
       padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 40),
@@ -385,15 +409,20 @@ class _NvAnalyseScreenState extends State<NvAnalyseScreen> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(libelleRayon(r), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: nv.encre)),
-              Text(b == null ? (_calculTous ? 'Lecture…' : 'Pas encore lu') : '${b.enEcart} produit(s) en écart · ${b.comptes}/${b.produits}',
+              Text(
+                  b == null
+                      ? (_calculTous ? 'Lecture…' : 'Pas encore lu')
+                      : b.enEcart == null
+                          ? 'Écarts non calculables · ${b.comptes}/${b.produits}'
+                          : '${b.enEcart} produit(s) en écart · ${b.comptes}/${b.produits}',
                   style: TextStyle(color: nv.gris, fontSize: 13)),
             ]),
           ),
           const SizedBox(width: 8),
           if (b == null && _calculTous)
             const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-          else if (b != null)
-            Text(francs(b.ecartValorise, signeExplicite: true), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: couleur)),
+          else if (ev != null)
+            Text(francs(ev, signeExplicite: true), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: couleur)),
           Icon(Icons.chevron_right, color: nv.gris),
         ]),
       ),
@@ -450,14 +479,18 @@ class _NvAnalyseScreenState extends State<NvAnalyseScreen> {
                 Text('$total article(s) analysés', style: TextStyle(fontWeight: FontWeight.bold, color: nv.encre)),
                 const SizedBox(height: 10),
                 Row(children: [
-                  Expanded(child: Chiffre('Valeur avant', theoVisible ? francs(s.avant) : '•••')),
+                  Expanded(child: Chiffre('Valeur avant', !theoVisible ? '•••' : (s.avant == null ? '—' : francs(s.avant!)))),
                   const SizedBox(width: 8),
-                  Expanded(child: Chiffre('Valeur après', francs(s.apres))),
+                  Expanded(child: Chiffre('Valeur après', s.apres == null ? '—' : francs(s.apres!))),
                 ]),
                 const SizedBox(height: 8),
-                Chiffre('Écart total', francs(s.apres - s.avant, signeExplicite: true), couleur: s.apres - s.avant < 0 ? nv.manquant : nv.surplus),
+                if (s.avant != null && s.apres != null && s.ecartsConnus)
+                  Chiffre('Écart total', francs(s.apres! - s.avant!, signeExplicite: true), couleur: s.apres! - s.avant! < 0 ? nv.manquant : nv.surplus)
+                else
+                  const Aide(texteEcartsNonCalculables, key: ValueKey('nv-analyse-ecarts-non-calculables')),
               ]),
             ),
+            if (s.ecartsConnus) ...[
             const SectionTitre('Répartition des articles'),
             SoftCard(
               padding: const EdgeInsets.all(14),
@@ -497,6 +530,7 @@ class _NvAnalyseScreenState extends State<NvAnalyseScreen> {
                   ),
               ]),
             ),
+            ],
           ];
 
     final large = Responsive.columns(context) > 1;

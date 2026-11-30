@@ -12,7 +12,13 @@ minimum_sunmi: 4.8.5+4
 |---|---|---|---|
 | 4.8.5 | 4 | à compléter | dernière version publiée connue |
 
-Version en préparation (pas encore publiée) : **5.0.5+27** (`pubspec.yaml`) : refus 423 « heure du serveur fausse »
+Version en préparation (pas encore publiée) : **5.1.0+28** (`pubspec.yaml`) : droits d'inventaire du serveur
+(demande 75 partie B, serveur du 30/11) : « Afficher le stock théorique », « Cumul de quantité », « Masquer la quantité
+déjà comptée » définis sur le serveur (lecture seule) ; quantités masquées par le serveur jamais lues comme 0 (écrans,
+PDF / CSV) ; cumul et quantité déjà comptée non communiquée : « Remplacer » seul ; création selon `creerInventaire` ;
+ancien serveur : réglages de l'appareil (voir `docs/NOTE_VERSION_5.1.0.md`).
+
+Avant : **5.0.5+27** : refus 423 « heure du serveur fausse »
 (demande 73, serveur du 29/10) : le message destiné aux applications (`msgAppli`) s'affiche à la place de celui du
 web (qui parle du bouton « Mettre à jour ») ; sans `msgAppli`, message `msg` comme avant ; rien d'autre ne change
 (voir `docs/NOTE_VERSION_5.0.5.md`).

@@ -164,9 +164,13 @@ class _UncountedScreenState extends State<UncountedScreen> {
 
         bool matchesStock = true;
         if (_currentFilterType != StockFilterType.none) {
-          final stock = p.quantiteInitiale;
+          // 5.1.0 : stock théorique non communiqué → aucune condition sur le stock n'est remplie.
+          final stock = p.quantiteInitiale ?? 0;
           final val = _currentFilterValue;
-          switch (_currentFilterType) {
+          if (p.quantiteInitiale == null) {
+            matchesStock = false;
+          } else {
+            switch (_currentFilterType) {
             case StockFilterType.less:
               matchesStock = stock < val;
               break;
@@ -187,6 +191,7 @@ class _UncountedScreenState extends State<UncountedScreen> {
               break;
             default:
               break;
+            }
           }
         }
 
@@ -366,7 +371,7 @@ class _UncountedScreenState extends State<UncountedScreen> {
               Text('CIP: ${product.produitCip}',
                   style: const TextStyle(fontSize: 14)),
               const Divider(),
-              if (appConfig.showTheoreticalStock)
+              if (appConfig.showTheoreticalStock && product.quantiteInitiale != null)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -769,7 +774,7 @@ class _UncountedScreenState extends State<UncountedScreen> {
                   subtitle: Text('CIP: ${p.produitCip}'),
                   trailing: Consumer<AppConfig>(
                       builder: (context, appConfig, child) {
-                        if (appConfig.showTheoreticalStock) {
+                        if (appConfig.showTheoreticalStock && p.quantiteInitiale != null) {
                           return Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 8, vertical: 4),

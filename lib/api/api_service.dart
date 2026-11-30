@@ -827,8 +827,14 @@ class ApiService implements SaisieServeur {
   /// [ApiLoadException] — il ne signifie JAMAIS « jamais compté » (sinon on écraserait le comptage d'un
   /// collègue). Si [ligneId] est fourni, c'est cette ligne précise qui compte (un même produit peut
   /// figurer dans deux emplacements) ; sinon la première ligne de ce CIP déjà comptée.
-  Future<int?> verifierDejaCompte(String inventoryId, String cip, {int? ligneId}) async {
-    if (cip.isEmpty) return null;
+  Future<int?> verifierDejaCompte(String inventoryId, String cip, {int? ligneId}) async =>
+      (await verifierDejaCompteEtat(inventoryId, cip, ligneId: ligneId)).quantite;
+
+  /// Comme [verifierDejaCompte], en distinguant (5.1.0, demande 75) le cas « compté, quantité NON
+  /// COMMUNIQUÉE » : ligne comptée (`dtUpdated`) sans champ `quantiteSaisie` (compte sans le privilège
+  /// P_INVENTAIRE_VOIR_DEJA_COMPTE) → `compte: true, quantite: null` (« Ajouter » impossible, jamais 0).
+  Future<({bool compte, int? quantite})> verifierDejaCompteEtat(String inventoryId, String cip, {int? ligneId}) async {
+    if (cip.isEmpty) return (compte: false, quantite: null);
     final uri = Uri.parse('$baseUrl/api/v1/ws/inventaires/detailsAllTouched').replace(queryParameters: {
       'idInventaire': inventoryId,
       'query': cip,
@@ -863,19 +869,29 @@ class ApiService implements SaisieServeur {
       return (item['quantiteSaisie'] as num).toInt();
     }
 
+    // Ligne comptée dont le serveur ne communique pas la quantité (champ absent).
+    bool masquee(dynamic item) => item is Map && item['dtUpdated'] != null && !item.containsKey('quantiteSaisie');
+    const jamais = (compte: false, quantite: null);
+
     if (ligneId != null) {
       final memeLigne = data.where((i) => i is Map && i['id'] is num && (i['id'] as num).toInt() == ligneId).toList();
-      if (memeLigne.isNotEmpty) return qteDe(memeLigne.first);
+      if (memeLigne.isNotEmpty) {
+        if (masquee(memeLigne.first)) return (compte: true, quantite: null);
+        final q = qteDe(memeLigne.first);
+        return q == null ? jamais : (compte: true, quantite: q);
+      }
       // La réponse ne contient pas cette ligne : jamais comptée (les lignes comptées sont toutes renvoyées).
-      if (data.any((i) => i is Map && i['id'] is num)) return null;
+      if (data.any((i) => i is Map && i['id'] is num)) return jamais;
     }
+    var compteMasque = false;
     for (final item in data) {
       if (item is Map && item['produitCip']?.toString() == cip) {
         final q = qteDe(item);
-        if (q != null) return q;
+        if (q != null) return (compte: true, quantite: q);
+        if (masquee(item)) compteMasque = true;
       }
     }
-    return null;
+    return compteMasque ? (compte: true, quantite: null) : jamais;
   }
 
   // --- RAYONS & PRODUITS ---

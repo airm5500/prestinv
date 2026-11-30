@@ -168,11 +168,20 @@ class EntryProvider with ChangeNotifier {
   Future<int?> checkExistingQuantityLocal(String cip) async {
     try {
       final product = _allProducts.firstWhere((p) => p.produitCip == cip);
-      if (product.dtUpdated != null || (!product.isSynced && product.quantiteSaisie >= 0)) {
-        return product.quantiteSaisie;
+      if (product.dtUpdated != null || (!product.isSynced && (product.quantiteSaisie ?? -1) >= 0)) {
+        return product.quantiteSaisie; // null : compté, quantité non communiquée (voir dejaCompteMasqueLocal)
       }
     } catch (e) {}
     return null;
+  }
+
+  /// 5.1.0 (demande 75) — produit compté sur le serveur dont la quantité n'est PAS communiquée (compte sans
+  /// P_INVENTAIRE_VOIR_DEJA_COMPTE) : « Ajouter » est impossible, seul « Remplacer » est proposé.
+  bool dejaCompteMasqueLocal(String cip) {
+    for (final p in _allProducts) {
+      if (p.produitCip == cip) return p.compteQuantiteMasquee;
+    }
+    return false;
   }
 
   // --- NOUVEAU DÉCOMPTE INFAILLIBLE ---
@@ -467,7 +476,9 @@ class EntryProvider with ChangeNotifier {
   /// Quantité [p.quantiteSaisie] d'un produit trouvé par recherche / scan : écrite dans la file
   /// persistante même si le produit n'est pas (ou plus) dans la liste affichée.
   Future<void> updateSpecificProduct(Product p, String inventoryId) async {
-    await _enregistrer(p, p.quantiteSaisie, inventoryId);
+    final q = p.quantiteSaisie;
+    if (q == null) return; // jamais de 0 implicite (l'appelant pose toujours la quantité saisie)
+    await _enregistrer(p, q, inventoryId);
     p.isSynced = false;
     final index = _allProducts.indexWhere((item) => item.id == p.id);
     if (index != -1) {

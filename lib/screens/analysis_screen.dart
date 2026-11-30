@@ -45,9 +45,11 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   int _correctCount = 0;
 
   // Variables pour la valorisation
-  double _valeurStockAvant = 0;
-  double _valeurStockApres = 0;
-  double _valeurEcart = 0;
+  // 5.1.0 (demande 75) : null = non calculable (quantité non communiquée par le serveur), jamais 0.
+  double? _valeurStockAvant = 0;
+  double? _valeurStockApres = 0;
+  double? _valeurEcart = 0;
+  bool _ecartsConnus = true;
 
   @override
   void initState() {
@@ -112,6 +114,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       _valeurStockAvant = 0;
       _valeurStockApres = 0;
       _valeurEcart = 0;
+      _ecartsConnus = true;
     });
   }
 
@@ -121,12 +124,13 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     }
 
     int pos = 0, neg = 0, correct = 0;
-    double valAvant = 0, valApres = 0;
+    double? valAvant = 0, valApres = 0;
 
     for (final product in products) {
-      // Assurez-vous que votre modèle Product a bien ces propriétés
-      final ecart = product.quantiteSaisie - product.quantiteInitiale;
-      if (ecart > 0) { // CORRIGÉ : Accolades ajoutées (ligne originale 116 approx.)
+      // 5.1.0 : écart non calculable (quantité non communiquée par le serveur) : ni compté, ni classé.
+      final ecart = product.ecart;
+      if (ecart == null) {
+      } else if (ecart > 0) { // CORRIGÉ : Accolades ajoutées (ligne originale 116 approx.)
         pos++;
       } else if (ecart < 0) { // CORRIGÉ : Accolades ajoutées
         neg++;
@@ -134,9 +138,11 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
         correct++;
       }
 
-      valAvant += product.quantiteInitiale * product.produitPrixAchat;
-      valApres += product.quantiteSaisie * product.produitPrixAchat;
+      final qi = product.quantiteInitiale, qs = product.quantiteSaisie;
+      valAvant = qi == null || valAvant == null ? null : valAvant + qi * product.produitPrixAchat;
+      valApres = qs == null || valApres == null ? null : valApres + qs * product.produitPrixAchat;
     }
+    final connus = products.every((p) => p.ecart != null);
 
     if (mounted) {
       setState(() {
@@ -145,7 +151,8 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
         _correctCount = correct;
         _valeurStockAvant = valAvant;
         _valeurStockApres = valApres;
-        _valeurEcart = valApres - valAvant;
+        _ecartsConnus = connus;
+        _valeurEcart = connus && valAvant != null && valApres != null ? valApres - valAvant : null;
       });
     }
   }
@@ -193,11 +200,14 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               pw.Divider(height: 20, thickness: 1),
 
               pw.Header(level: 1, text: 'Valorisation de l\'inventaire'),
-              pw.Text('Valeur Avant: ${numberFormat.format(_valeurStockAvant)}'),
-              pw.Text('Valeur Après: ${numberFormat.format(_valeurStockApres)}'),
-              pw.Text('Écart Total: ${numberFormat.format(_valeurEcart)}',
-                  style: pw.TextStyle(color: _valeurEcart >= 0 ? PdfColors.green : PdfColors.red, fontWeight: pw.FontWeight.bold)
-              ),
+              pw.Text('Valeur Avant: ${_valeurStockAvant == null ? 'non communiquée' : numberFormat.format(_valeurStockAvant)}'),
+              pw.Text('Valeur Après: ${_valeurStockApres == null ? 'non communiquée' : numberFormat.format(_valeurStockApres)}'),
+              if (_valeurEcart != null)
+                pw.Text('Écart Total: ${numberFormat.format(_valeurEcart)}',
+                    style: pw.TextStyle(color: _valeurEcart! >= 0 ? PdfColors.green : PdfColors.red, fontWeight: pw.FontWeight.bold)
+                )
+              else
+                pw.Text(texteEcartsNonCalculables),
               pw.SizedBox(height: 20),
 
               pw.Header(level: 1, text: 'Répartition des Écarts (Quantité d\'articles)'),
@@ -325,7 +335,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     final double positiveRate = total > 0 ? (_positiveCount / total) * 100 : 0;
     final double negativeRate = total > 0 ? (_negativeCount / total) * 100 : 0;
     final double correctRate = total > 0 ? (_correctCount / total) * 100 : 0;
-    final Color ecartColor = _valeurEcart >= 0 ? Colors.green.shade700 : Colors.red.shade700;
+    final Color ecartColor = (_valeurEcart ?? 0) >= 0 ? Colors.green.shade700 : Colors.red.shade700;
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
 
     return SingleChildScrollView( // Permet le défilement si le contenu dépasse
@@ -378,7 +388,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     );
   }
 
-  Widget _buildValueCard(String title, double value, Color color, {bool isFullWidth = false}) {
+  Widget _buildValueCard(String title, double? value, Color color, {bool isFullWidth = false}) {
     return Card(
       elevation: 2,
       color: color.withAlpha((0.15 * 255).round()), // Utilisation de withAlpha
@@ -390,7 +400,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
             Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: color)),
             const SizedBox(height: 8),
             Text(
-              numberFormat.format(value),
+              value == null ? '—' : numberFormat.format(value),
               style: TextStyle(color: color, fontSize: 20, fontWeight: FontWeight.bold),
             )
           ],
@@ -400,6 +410,9 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   }
 
   Widget _buildPieChart(double pos, double neg, double correct) {
+    if (!_ecartsConnus) {
+      return const Center(child: Text(texteEcartsNonCalculables, key: ValueKey('analyse-ecarts-non-calculables'), textAlign: TextAlign.center));
+    }
     if (pos == 0 && neg == 0 && correct == 0) { // Condition plus stricte
       return const Center(child: Text('Aucune donnée à afficher dans le graphique.'));
     }

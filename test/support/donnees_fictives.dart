@@ -24,11 +24,17 @@ const adresseServeurFictive = 'serveur-essai.invalid';
 ///
 /// [droitCreation] (4.15, serveur à jour) : ajoute `role` et `droits.creerInventaire` (demande 10) ;
 /// null : serveur plus ancien (champs absents).
-Map<String, dynamic> utilisateurFictif(String login, {String? typeAccueil = 'dashboard', bool? droitCreation}) => {
+///
+/// [droitsInventaire] (5.1.0, serveur du 30/11) : `voirStockTheorique`, `voirDejaCompte`, `cumulQuantite`
+/// ajoutés à `droits`.
+Map<String, dynamic> utilisateurFictif(String login,
+        {String? typeAccueil = 'dashboard', bool? droitCreation, Map<String, dynamic> droitsInventaire = const {}}) =>
+    {
       'success': true,
       if (typeAccueil != null) 'xtypeuser': typeAccueil,
       if (droitCreation != null) 'role': {'code': droitCreation ? 'PHARMACIEN' : 'VENDEUR', 'libelle': droitCreation ? 'Pharmacien' : 'Vendeur'},
-      if (droitCreation != null) 'droits': {'creerInventaire': droitCreation},
+      if (droitCreation != null || droitsInventaire.isNotEmpty)
+        'droits': {if (droitCreation != null) 'creerInventaire': droitCreation, ...droitsInventaire},
       'str_USER_ID': 'U-ESSAI-1',
       'str_LOGIN': login,
       'str_FIRST_NAME': CompteFictif.prenom,

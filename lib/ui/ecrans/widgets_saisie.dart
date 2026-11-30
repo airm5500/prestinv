@@ -185,7 +185,7 @@ class ListeResultats extends StatelessWidget {
                     Text(
                       [
                         'CIP ${p.produitCip}',
-                        if (stockVisible) 'théo. ${p.quantiteInitiale}',
+                        if (stockVisible && p.quantiteInitiale != null) 'théo. ${p.quantiteInitiale}',
                         'PV ${francs(p.produitPrixUni)}',
                       ].join(' · '),
                       style: TextStyle(color: nv.gris, fontSize: 13),

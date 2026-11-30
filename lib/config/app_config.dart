@@ -1,7 +1,11 @@
 // lib/config/app_config.dart
 
 import 'package:flutter/foundation.dart';
+import 'package:prestinv/models/user.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// 5.1.0 (demande 75) — sous-titre d'un réglage défini sur le serveur (écran Réglages, deux interfaces).
+const texteDefiniSurServeur = 'Défini sur le serveur. Un changement de droits demande une reconnexion.';
 
 // Énumérations pour des choix clairs et sûrs
 enum ApiMode { local, distant }
@@ -57,7 +61,8 @@ class AppConfig with ChangeNotifier {
   ApiMode get apiMode => _apiMode;
   String get appName => _appName;
   int get maxResult => _maxResult;
-  bool get showTheoreticalStock => _showTheoreticalStock;
+  /// 5.1.0 : serveur à jour → droit `voirStockTheorique` du compte connecté ; sinon réglage de l'appareil.
+  bool get showTheoreticalStock => _droitsServeur?.voirStockTheorique ?? _showTheoreticalStock;
   int get largeValueThreshold => _largeValueThreshold;
   int get autoLogoutMinutes => _autoLogoutMinutes;
   String get networkExportPath => _networkExportPath;
@@ -65,10 +70,37 @@ class AppConfig with ChangeNotifier {
   int get sendReminderMinutes => _sendReminderMinutes;
 
   // CORRECTION : Getter public ajouté
-  bool get isCumulEnabled => _isCumulEnabled;
+  /// 5.1.0 : serveur à jour → paramètre `cumulQuantite` du serveur ; sinon réglage de l'appareil.
+  bool get isCumulEnabled => _droitsServeur?.cumulQuantite ?? _isCumulEnabled;
 
   /// Nouvelle interface : la quantité déjà comptée est masquée (saisie, écarts, PDF / CSV des écarts).
-  bool get masquerDejaCompte => _masquerDejaCompte;
+  /// 5.1.0 : serveur à jour → inverse du droit `voirDejaCompte` ; sinon réglage de l'appareil.
+  bool get masquerDejaCompte {
+    final voir = _droitsServeur?.voirDejaCompte;
+    return voir == null ? _masquerDejaCompte : !voir;
+  }
+
+  // --- 5.1.0 (demande 75) : droits d'inventaire du serveur à jour (jamais enregistrés sur l'appareil) ---
+  DroitsInventaire? _droitsServeur;
+
+  /// Réglages « Afficher le stock théorique », « Cumul de quantité », « Masquer la quantité déjà comptée »
+  /// définis sur le serveur (lecture seule) ; « Autoriser la création d'inventaire aux autres comptes » retiré.
+  bool get reglagesServeur => _droitsServeur != null;
+
+  /// Le serveur ne communique pas la quantité déjà comptée à ce compte (`voirDejaCompte` faux) : « Ajouter »
+  /// (saisie, versement de la collecte) est impossible, seul « Remplacer » est proposé.
+  bool get dejaCompteNonCommunique => _droitsServeur?.voirDejaCompte == false;
+
+  /// Valeurs enregistrées sur l'appareil (gardées telles quelles ; reprises avec un serveur ancien).
+  bool get showTheoreticalStockAppareil => _showTheoreticalStock;
+  bool get isCumulEnabledAppareil => _isCumulEnabled;
+
+  /// Connexion : droits du compte (null : serveur ancien ou déconnexion → réglages de l'appareil).
+  void appliquerDroitsServeur(DroitsInventaire? d) {
+    if (identical(d, _droitsServeur)) return;
+    _droitsServeur = d;
+    notifyListeners();
+  }
 
   /// Nouvelle interface : les comptes autres qu'administrateur / pharmacien peuvent créer un inventaire.
   bool get creationAutresComptes => _creationAutresComptes;

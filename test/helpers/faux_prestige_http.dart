@@ -111,6 +111,30 @@ class FauxPrestige {
   /// Ancien serveur sans `POST /inventaire/lignes/retenue` (404).
   bool sansRouteRetenue = false;
 
+  // --- 5.1.0 (demande 75, réponse du serveur du 30/11) ---
+
+  /// Droits d'inventaire du compte envoyés dans `droits` de `POST user/auth` (null partout : serveur ancien,
+  /// champs absents). Faux : le serveur MASQUE le champ correspondant des lignes (`quantiteInitiale` sans
+  /// `voirStockTheorique`, `quantiteSaisie` sans `voirDejaCompte`) — champ ABSENT, jamais 0.
+  bool? voirStockTheorique;
+  bool? voirDejaCompte;
+  bool? cumulQuantite;
+
+  /// Objet `droits` de la connexion (5.1.0) : vide si serveur ancien.
+  Map<String, dynamic> get droitsInventaire => {
+        if (voirStockTheorique != null) 'voirStockTheorique': voirStockTheorique,
+        if (voirDejaCompte != null) 'voirDejaCompte': voirDejaCompte,
+        if (cumulQuantite != null) 'cumulQuantite': cumulQuantite,
+      };
+
+  /// Serveur du 30/11 : pose les trois droits d'un coup (et les routes récentes, `creerInventaire` compris).
+  void droitsServeur({required bool stock, required bool dejaCompte, bool cumul = false}) {
+    routesRecentes = true;
+    voirStockTheorique = stock;
+    voirDejaCompte = dejaCompte;
+    cumulQuantite = cumul;
+  }
+
   /// Inventaires créés pendant le test (identifiant → lignes propres).
   final Map<String, FauxInventaireCree> crees = {};
 
@@ -181,7 +205,9 @@ class FauxPrestige {
     Map<String, dynamic> ligneJson(FauxProduit p) => {
           ...p.toJson(),
           if (routesRecentes && p.auteur != null) ...{'auteurId': 'U-${p.auteur}', 'auteurLogin': p.auteur, 'auteurNom': nomsAuteurs[p.auteur] ?? p.auteur},
-        };
+        }
+          // 5.1.0 : champ masqué par le serveur = ABSENT de la ligne.
+          ..removeWhere((k, _) => (k == 'quantiteInitiale' && voirStockTheorique == false) || (k == 'quantiteSaisie' && voirDejaCompte == false));
     http.Response liste(Iterable<FauxProduit> ps) =>
         http.Response.bytes(utf8.encode(json.encode(ps.map(ligneJson).toList())), 200, headers: {'content-type': 'application/json; charset=utf-8'});
 
@@ -454,7 +480,7 @@ class FauxPrestige {
               'str_LOGIN': 'admin',
               'str_FIRST_NAME': 'Test',
               if (routesRecentes) 'role': {'code': 'PHARMACIEN', 'libelle': 'Pharmacien'},
-              if (routesRecentes) 'droits': {'creerInventaire': true},
+              if (routesRecentes) 'droits': {'creerInventaire': true, ...droitsInventaire},
             }),
             200,
             headers: {'set-cookie': 'JSESSIONID=abc; Path=/'});

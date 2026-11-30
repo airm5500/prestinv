@@ -259,10 +259,14 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
     return null;
   }
 
+  /// 5.1.0 : compté sur le serveur, quantité non communiquée (et aucune saisie de l'appareil).
+  bool _dejaCompteMasque(Product p) => _queue?.ligne(widget.inventoryId, p.id) == null && p.compteQuantiteMasquee;
+
   Future<void> _ouvrirProduitScanne(Product p) async {
     _produitsVus[p.id] = p;
     final deja = _dejaCompteConnu(p);
-    _retour(deja != null ? TypeRetour.dejaCompte : TypeRetour.succes);
+    final masque = deja == null && _dejaCompteMasque(p);
+    _retour(deja != null || masque ? TypeRetour.dejaCompte : TypeRetour.succes);
     _searchController.clear();
     if (_showSearchResults) {
       setState(() {
@@ -270,7 +274,7 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
         _filteredProducts = [];
       });
     }
-    await _openQuickEntryDialog(p, dejaCompte: deja);
+    await _openQuickEntryDialog(p, dejaCompte: deja, dejaCompteMasque: masque);
   }
 
   /// Correction rapide d'une saisie du journal (la quantité saisie remplace la précédente).
@@ -325,6 +329,7 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
     csvContent.writeln('code_cip;quantite');
 
     for (final p in products) {
+      if (p.quantiteSaisie == null) continue; // 5.1.0 : non communiquée, jamais « 0 »
       csvContent.writeln('${p.produitCip};${p.quantiteSaisie}');
     }
 
@@ -573,17 +578,23 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
 
     if (appConfig.isCumulEnabled) {
       int? existingQty;
+      var masquee = false;
 
       if (widget.isQuickMode) {
         final verif = await _verifierDejaCompte(context, currentProductAtClick);
         if (!verif.ok) return; // vérification impossible : rien n'est enregistré
         existingQty = verif.quantite;
+        masquee = verif.masquee;
       } else {
         existingQty = await provider
             .checkExistingQuantityLocal(currentProductAtClick.produitCip);
+        masquee = existingQty == null && provider.dejaCompteMasqueLocal(currentProductAtClick.produitCip);
       }
 
-      if (existingQty != null) {
+      if (masquee) {
+        // 5.1.0 : quantité déjà comptée non communiquée par le serveur → « Remplacer » seul.
+        if (!mounted || await _demanderRemplacerSeul(context, currentProductAtClick.produitName) != true) return;
+      } else if (existingQty != null) {
         bool? shouldCumulate = await showDialog<bool>(
           context: context,
           builder: (BuildContext context) {
@@ -908,7 +919,7 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
   /// - clavier physique / douchette : chiffres, Retour arrière, Entrée = OK ; un code scanné pendant
   ///   que la fenêtre est ouverte attend son tour dans la file (jamais perdu).
   /// Se termine quand la fenêtre est fermée.
-  Future<void> _openQuickEntryDialog(Product product, {int? dejaCompte, int? correction}) async {
+  Future<void> _openQuickEntryDialog(Product product, {int? dejaCompte, int? correction, bool dejaCompteMasque = false}) async {
     final appConfig = Provider.of<AppConfig>(context, listen: false);
     final provider = Provider.of<EntryProvider>(context, listen: false);
     final proposee = correction ?? appConfig.quantiteScanDefaut;
@@ -947,7 +958,10 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
           final verif = await _verifierDejaCompte(ctx, product);
           if (!verif.ok) return; // rien n'est enregistré, la fenêtre reste ouverte
           final int? existingQty = verif.quantite;
-          if (existingQty != null && ctx.mounted) {
+          if (verif.masquee && ctx.mounted) {
+            // 5.1.0 : quantité déjà comptée non communiquée par le serveur → « Remplacer » seul.
+            if (await _demanderRemplacerSeul(ctx, product.produitName) != true) return;
+          } else if (existingQty != null && ctx.mounted) {
             bool? shouldCumulate = await showDialog<bool>(
               context: ctx,
               builder: (BuildContext context) {
@@ -1050,7 +1064,7 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
             child: AlertDialog(
             scrollable: true,
             insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-            title: _buildQuickDialogTitle(product, appConfig, dejaCompte: dejaCompte, correction: correction),
+            title: _buildQuickDialogTitle(product, appConfig, dejaCompte: dejaCompte, correction: correction, dejaCompteMasque: dejaCompteMasque),
             content: SizedBox(
               width: double.maxFinite,
               child: Column(
@@ -1146,22 +1160,23 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
   ///    on NE CONCLUT PAS « jamais compté » : l'utilisateur peut réessayer ou annuler — la quantité
   ///    n'est alors pas enregistrée (sinon on écraserait le comptage d'un collègue).
   /// Renvoie `ok: false` si l'utilisateur a annulé.
-  Future<({bool ok, int? quantite})> _verifierDejaCompte(BuildContext ctx, Product product) async {
+  /// [masquee] (5.1.0) : déjà compté, quantité non communiquée par le serveur ([quantite] null).
+  Future<({bool ok, int? quantite, bool masquee})> _verifierDejaCompte(BuildContext ctx, Product product) async {
     final locale = _queue?.ligne(widget.inventoryId, product.id);
-    if (locale != null && locale.enAttente) return (ok: true, quantite: locale.quantite);
+    if (locale != null && locale.enAttente) return (ok: true, quantite: locale.quantite, masquee: false);
     while (true) {
-      if (!ctx.mounted) return (ok: false, quantite: null);
+      if (!ctx.mounted) return (ok: false, quantite: null, masquee: false);
       showDialog(
           context: ctx,
           barrierDismissible: false,
           builder: (c) => const Center(child: CircularProgressIndicator()));
       try {
-        final q = await _apiService.verifierDejaCompte(widget.inventoryId, product.produitCip, ligneId: product.id);
+        final r = await _apiService.verifierDejaCompteEtat(widget.inventoryId, product.produitCip, ligneId: product.id);
         if (ctx.mounted) Navigator.of(ctx).pop();
-        return (ok: true, quantite: q);
+        return (ok: true, quantite: r.quantite, masquee: r.compte && r.quantite == null);
       } on ApiLoadException catch (e) {
         if (ctx.mounted) Navigator.of(ctx).pop();
-        if (!ctx.mounted) return (ok: false, quantite: null);
+        if (!ctx.mounted) return (ok: false, quantite: null, masquee: false);
         final reessayer = await showDialog<bool>(
           context: ctx,
           barrierDismissible: false,
@@ -1176,10 +1191,31 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
             ],
           ),
         );
-        if (reessayer != true) return (ok: false, quantite: null);
+        if (reessayer != true) return (ok: false, quantite: null, masquee: false);
       }
     }
   }
+
+  /// 5.1.0 (demande 75) — déjà compté, quantité non communiquée par le serveur : « Remplacer » seul
+  /// (ajouter à une quantité inconnue est impossible). true = Remplacer.
+  Future<bool?> _demanderRemplacerSeul(BuildContext ctx, String nom) => showDialog<bool>(
+        context: ctx,
+        barrierDismissible: false,
+        builder: (d) => AlertDialog(
+          key: const ValueKey('choix-remplacer-seul'),
+          title: const Text('⚠️ Déjà compté'),
+          backgroundColor: const Color(0xFFFFF3CD),
+          content: Text('Produit : $nom\n\nCe produit a déjà été compté. $texteRemplacerSeul'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(d).pop(null), child: const Text('Annuler')),
+            ElevatedButton(
+                key: const ValueKey('remplacer-seul'),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.blue, foregroundColor: Colors.white),
+                onPressed: () => Navigator.of(d).pop(true),
+                child: const Text('Remplacer')),
+          ],
+        ),
+      );
 
   Widget _buildCumulContent(String productName, int oldQty, int newQty) {
     return Column(
@@ -1213,7 +1249,7 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
     );
   }
 
-  Widget _buildQuickDialogTitle(Product product, AppConfig appConfig, {int? dejaCompte, int? correction}) {
+  Widget _buildQuickDialogTitle(Product product, AppConfig appConfig, {int? dejaCompte, int? correction, bool dejaCompteMasque = false}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1238,6 +1274,16 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
                 appConfig.isCumulEnabled
                     ? 'Déjà compté : $dejaCompte — Remplacer ou Ajouter vous sera demandé'
                     : 'Déjà compté : $dejaCompte — votre saisie le remplacera',
+                style: const TextStyle(fontSize: 13, color: Color(0xFF7A4B00), fontWeight: FontWeight.bold)),
+          )
+        else if (dejaCompteMasque)
+          // 5.1.0 : quantité déjà comptée non communiquée par le serveur (jamais « 0 »).
+          Container(
+            key: const ValueKey('bandeau-deja-compte'),
+            margin: const EdgeInsets.only(top: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(color: const Color(0xFFFFF3CD), borderRadius: BorderRadius.circular(6)),
+            child: Text(appConfig.isCumulEnabled ? 'Déjà compté — $texteRemplacerSeul' : 'Déjà compté — votre saisie remplacera la quantité',
                 style: const TextStyle(fontSize: 13, color: Color(0xFF7A4B00), fontWeight: FontWeight.bold)),
           ),
         const SizedBox(height: 4),
@@ -1267,13 +1313,14 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
                   fontWeight: FontWeight.bold))
         ]),
         const SizedBox(height: 4),
+        // 5.1.0 : stock théorique non communiqué par le serveur → masqué (jamais « 0 »).
         Visibility(
-            visible: appConfig.showTheoreticalStock,
+            visible: appConfig.showTheoreticalStock && product.quantiteInitiale != null,
             child: Text('Stock Théo: ${product.quantiteInitiale}',
                 style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
-                    color: product.quantiteInitiale < 0
+                    color: (product.quantiteInitiale ?? 0) < 0
                         ? Colors.red
                         : Colors.green))),
       ],
@@ -1306,7 +1353,8 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
 
   void _selectProduct(Product product) {
     _produitsVus[product.id] = product;
-    _openQuickEntryDialog(product, dejaCompte: _dejaCompteConnu(product));
+    final deja = _dejaCompteConnu(product);
+    _openQuickEntryDialog(product, dejaCompte: deja, dejaCompteMasque: deja == null && _dejaCompteMasque(product));
   }
 
   void _showLocationSelector(BuildContext context, EntryProvider provider) {
@@ -1924,7 +1972,7 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
                                                 CrossAxisAlignment.start,
                                                 children: [
                                                   Text(appConfig
-                                                      .showTheoreticalStock
+                                                      .showTheoreticalStock && product.quantiteInitiale != null
                                                       ? 'CIP: ${product.produitCip} / Stock Théo: ${product.quantiteInitiale}'
                                                       : 'CIP: ${product.produitCip}'),
                                                   Text(
@@ -2045,19 +2093,20 @@ class _InventoryEntryScreenState extends State<InventoryEntryScreen> with Douche
           children: [
             Consumer<AppConfig>(builder: (context, appConfig, child) {
               return Visibility(
-                  visible: appConfig.showTheoreticalStock,
+                  visible: appConfig.showTheoreticalStock && product.quantiteInitiale != null,
                   child: Text('Stock Théo: ${product.quantiteInitiale}',
                       style: TextStyle(
                           fontSize: stockFontSize,
                           fontWeight: FontWeight.bold,
-                          color: product.quantiteInitiale < 0
+                          color: (product.quantiteInitiale ?? 0) < 0
                               ? Colors.red.shade700
                               : const Color(0xFF1B5E20))));
             }),
             Builder(builder: (context) {
               final isTouched = product.dtUpdated != null || provider.isProductTouched(product.id);
               if (isTouched) {
-                return Text('Compté : ${product.quantiteSaisie}',
+                // 5.1.0 : quantité non communiquée par le serveur → « *** », jamais « 0 ».
+                return Text('Compté : ${qteTexte(product.quantiteSaisie, '***')}',
                     style: TextStyle(
                         fontSize: stockFontSize,
                         fontWeight: FontWeight.w900,

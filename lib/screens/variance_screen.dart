@@ -7,6 +7,7 @@ import 'package:prestinv/api/api_service.dart';
 import 'package:prestinv/config/app_colors.dart';
 import 'package:prestinv/config/app_config.dart';
 import 'package:prestinv/models/product.dart';
+import 'package:prestinv/ui/exports.dart';
 import 'package:prestinv/providers/auth_provider.dart';
 import 'package:prestinv/widgets/numeric_keyboard.dart';
 import 'package:prestinv/saisie/saisie.dart';
@@ -103,11 +104,25 @@ class _VarianceScreenState extends State<VarianceScreen> {
     try {
       List<Product> allProductsFromServer =
       await _apiService.fetchProducts(widget.inventoryId, widget.rayonId);
+      if (allProductsFromServer.any((p) => p.ecart == null)) {
+        // 5.1.0 : écart non calculable sur l'appareil (quantité non communiquée par le serveur) : la liste
+        // des écarts du serveur fait foi, limitée aux lignes de ce rayon (affichées sans écart chiffré).
+        final ids = {for (final p in allProductsFromServer) p.id};
+        final ecartsServeur = (await _apiService.fetchGlobalVariances(widget.inventoryId)).where((p) => ids.contains(p.id)).toList();
+        if (mounted) {
+          setState(() {
+            _productsWithVariance = ecartsServeur;
+            if (_productsWithVariance.isNotEmpty) _updateCurrentProduct(0);
+            _isLoading = false;
+          });
+        }
+        return;
+      }
 
       if (mounted) {
         setState(() {
           _productsWithVariance = allProductsFromServer
-              .where((p) => p.quantiteSaisie != p.quantiteInitiale)
+              .where((p) => p.aUnEcart)
               .toList();
 
           if (_productsWithVariance.isNotEmpty) {
@@ -131,7 +146,7 @@ class _VarianceScreenState extends State<VarianceScreen> {
   void _updateCurrentProduct(int index) {
     setState(() {
       _currentProductIndex = index;
-      _quantityController.text = _productsWithVariance[index].quantiteSaisie.toString();
+      _quantityController.text = qteTexte(_productsWithVariance[index].quantiteSaisie, '');
       _isNewEntry = true; // Signale qu'on vient de charger un nouveau produit
 
       // Surligne tout le texte pour la sélection visuelle
@@ -185,7 +200,7 @@ class _VarianceScreenState extends State<VarianceScreen> {
   }
 
   void _openQuickEntryDialog(Product product) {
-    final quickQtyController = TextEditingController(text: product.quantiteSaisie.toString());
+    final quickQtyController = TextEditingController(text: qteTexte(product.quantiteSaisie, ''));
     final appConfig = Provider.of<AppConfig>(context, listen: false);
 
     // Surlignage du texte dès l'ouverture
@@ -204,11 +219,15 @@ class _VarianceScreenState extends State<VarianceScreen> {
             builder: (context, setDialogState) {
 
               // Calcul de l'écart en direct
-              int currentQty = int.tryParse(quickQtyController.text) ?? 0;
-              int ecart = currentQty - product.quantiteInitiale;
+              // 5.1.0 : stock théorique non communiqué → écart non calculé (« — »).
+              final int? currentQty = int.tryParse(quickQtyController.text) ?? (product.quantiteInitiale == null ? null : 0);
+              final qi = product.quantiteInitiale;
+              final int? ecart = currentQty == null || qi == null ? null : currentQty - qi;
 
               Color ecartColor;
-              if (ecart > 0) ecartColor = Colors.green;
+              if (ecart == null) {
+                ecartColor = Colors.grey;
+              } else if (ecart > 0) ecartColor = Colors.green;
               else if (ecart < 0) ecartColor = Colors.red;
               else ecartColor = Colors.blue;
 
@@ -225,14 +244,14 @@ class _VarianceScreenState extends State<VarianceScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         // Condition Théo
-                        if (appConfig.showTheoreticalStock)
+                        if (appConfig.showTheoreticalStock && product.quantiteInitiale != null)
                           Text('Théo: ${product.quantiteInitiale}', style: const TextStyle(fontWeight: FontWeight.bold))
                         else
                           const Text('Théo: ***', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey)),
 
                         // Écart en direct
                         Text(
-                            'Écart: ${(ecart > 0) ? "+$ecart" : "$ecart"}',
+                            'Écart: ${ecart == null ? '—' : (ecart > 0) ? "+$ecart" : "$ecart"}',
                             style: TextStyle(
                                 color: ecartColor,
                                 fontWeight: FontWeight.bold)),
@@ -503,16 +522,10 @@ class _VarianceScreenState extends State<VarianceScreen> {
     try {
       final doc = pw.Document();
 
-      final tableData = <List<String>>[
-        ['CIP', 'Désignation', 'Stock Théo.', 'Stock Corrigé', 'Écart'],
-        ..._productsWithVariance.map((p) => [
-          p.produitCip,
-          p.produitName,
-          p.quantiteInitiale.toString(),
-          p.quantiteSaisie.toString(),
-          (p.quantiteSaisie - p.quantiteInitiale).toString(),
-        ])
-      ];
+      // 5.1.0 : mêmes colonnes qu'avant ; une quantité non communiquée par le serveur retire sa colonne.
+      final tableData = NvExports.tableauEcarts(_productsWithVariance);
+      final n = tableData.first.length;
+      final largeurs = {'CIP': 2.0, 'Désignation': 5.0, 'Stock Théo.': 1.5, 'Stock Corrigé': 1.5, 'Écart': 1.0};
 
       doc.addPage(
         pw.MultiPage(
@@ -526,20 +539,8 @@ class _VarianceScreenState extends State<VarianceScreen> {
               headerStyle:
               pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9),
               cellStyle: const pw.TextStyle(fontSize: 9),
-              cellAlignments: {
-                0: pw.Alignment.centerLeft,
-                1: pw.Alignment.centerLeft,
-                2: pw.Alignment.centerRight,
-                3: pw.Alignment.centerRight,
-                4: pw.Alignment.centerRight
-              },
-              columnWidths: {
-                0: const pw.FlexColumnWidth(2),
-                1: const pw.FlexColumnWidth(5),
-                2: const pw.FlexColumnWidth(1.5),
-                3: const pw.FlexColumnWidth(1.5),
-                4: const pw.FlexColumnWidth(1),
-              },
+              cellAlignments: {for (var i = 0; i < n; i++) i: i < 2 ? pw.Alignment.centerLeft : pw.Alignment.centerRight},
+              columnWidths: {for (var i = 0; i < n; i++) i: pw.FlexColumnWidth(largeurs[tableData.first[i]] ?? 1.0)},
             )
           ],
         ),
@@ -726,11 +727,15 @@ class _VarianceScreenState extends State<VarianceScreen> {
     final appConfig = Provider.of<AppConfig>(context);
 
     // Calcul de l'écart dynamique basé sur ce qu'il y a dans le champ texte
-    int currentQty = int.tryParse(_quantityController.text) ?? product.quantiteSaisie;
-    int ecart = currentQty - product.quantiteInitiale;
+    // 5.1.0 : quantité non communiquée par le serveur → écart non calculé (« — »), jamais avec un 0.
+    final int? currentQty = int.tryParse(_quantityController.text) ?? product.quantiteSaisie;
+    final qi = product.quantiteInitiale;
+    final int? ecart = currentQty == null || qi == null ? null : currentQty - qi;
 
     Color ecartColor;
-    if (ecart > 0) ecartColor = Colors.green;
+    if (ecart == null) {
+      ecartColor = Colors.grey;
+    } else if (ecart > 0) ecartColor = Colors.green;
     else if (ecart < 0) ecartColor = Colors.red;
     else ecartColor = Colors.blue;
 
@@ -762,12 +767,12 @@ class _VarianceScreenState extends State<VarianceScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              if (appConfig.showTheoreticalStock)
+              if (appConfig.showTheoreticalStock && product.quantiteInitiale != null)
                 Text('Stock Théorique: ${product.quantiteInitiale}', style: const TextStyle(fontWeight: FontWeight.bold))
               else
                 const Text('Stock Théorique: ***', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey)),
 
-              Text('Écart: ${(ecart > 0) ? "+$ecart" : "$ecart"}',
+              Text('Écart: ${ecart == null ? '—' : (ecart > 0) ? "+$ecart" : "$ecart"}',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: ecartColor)
               ),
             ],

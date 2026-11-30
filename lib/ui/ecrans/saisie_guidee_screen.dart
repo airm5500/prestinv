@@ -37,6 +37,7 @@ import 'package:prestinv/ui/presentation_style.dart';
 import 'package:prestinv/ui/responsive.dart';
 import 'package:prestinv/ui/theme.dart';
 import 'package:prestinv/utils/saisie_input.dart';
+import 'package:prestinv/widgets/chargement_erreur.dart';
 import 'package:provider/provider.dart';
 
 class NvSaisieGuideeScreen extends StatefulWidget {
@@ -135,7 +136,10 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
     if (config.isCumulEnabled) {
       final existant = await provider.checkExistingQuantityLocal(produit.produitCip);
       if (!mounted) return;
-      if (existant != null) {
+      if (existant == null && provider.dejaCompteMasqueLocal(produit.produitCip)) {
+        // 5.1.0 : quantité déjà comptée non communiquée par le serveur → « Remplacer » seul.
+        if (await demanderRemplacerSeul(context, nom: produit.produitName, saisie: saisie) != true) return;
+      } else if (existant != null) {
         final ajouter = await demanderRemplacerAjouter(context, nom: produit.produitName, existant: existant, saisie: saisie, masquer: config.masquerDejaCompte);
         if (ajouter == null) return;
         if (ajouter) {
@@ -333,7 +337,21 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
   Future<void> _pdfEcarts() async {
     final rayon = entry.selectedRayon;
     if (rayon == null) return;
-    final ecarts = entry.allProducts.where((p) => p.quantiteSaisie != p.quantiteInitiale).toList();
+    final ps = entry.allProducts;
+    List<Product> ecarts;
+    if (ps.every((p) => p.ecart != null)) {
+      ecarts = ps.where((p) => p.aUnEcart).toList();
+    } else {
+      // 5.1.0 : écart non calculable sur l'appareil (quantité non communiquée) : liste des écarts du serveur.
+      final ids = {for (final p in ps) p.id};
+      try {
+        ecarts = (await api.fetchGlobalVariances(inventoryId)).where((p) => ids.contains(p.id)).toList();
+      } catch (e) {
+        if (mounted) nvMessage(context, messageErreur(e), ton: context.nv.erreur);
+        return;
+      }
+      if (!mounted) return;
+    }
     if (ecarts.isEmpty) {
       nvMessage(context, 'Aucun écart dans ce rayon.', ton: context.nv.info);
       return;
@@ -441,7 +459,8 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
     final nv = context.nv;
     final touche = p.dtUpdated != null || provider.isProductTouched(p.id);
     final hauteurNom = MediaQuery.textScalerOf(context).scale(_tailleNom) * _interligneNom * 2;
-    final dejaCompte = !touche ? '—' : (appConfig.masquerDejaCompte ? '•••' : '${p.quantiteSaisie}');
+    // 5.1.0 : quantité non communiquée par le serveur → masquée comme le réglage, jamais « 0 ».
+    final dejaCompte = !touche ? '—' : (appConfig.masquerDejaCompte || p.quantiteSaisie == null ? '•••' : '${p.quantiteSaisie}');
     return SoftCard(
       key: const ValueKey('nv-carte-produit'),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -460,8 +479,9 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
         Text('CIP ${p.produitCip} · PV ${francs(p.produitPrixUni)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: nv.gris, fontSize: 13.5)),
         const SizedBox(height: 10),
         Row(children: [
-          if (appConfig.showTheoreticalStock) ...[
-            Expanded(child: Chiffre('Stock théorique', '${p.quantiteInitiale}', couleur: p.quantiteInitiale < 0 ? nv.erreur.fg : null)),
+          // 5.1.0 : stock théorique non communiqué par le serveur → case retirée (jamais « 0 »).
+          if (appConfig.showTheoreticalStock && p.quantiteInitiale != null) ...[
+            Expanded(child: Chiffre('Stock théorique', '${p.quantiteInitiale}', couleur: p.quantiteInitiale! < 0 ? nv.erreur.fg : null)),
             const SizedBox(width: 8),
           ],
           Expanded(child: Chiffre('Déjà compté', dejaCompte, couleur: touche ? nv.action : null, key: const ValueKey('nv-deja-compte'))),

@@ -74,6 +74,41 @@ Future<bool?> demanderRemplacerAjouter(BuildContext context, {required String no
   );
 }
 
+/// 5.1.0 (demande 75) — produit déjà compté dont le serveur ne communique PAS la quantité (compte sans
+/// P_INVENTAIRE_VOIR_DEJA_COMPTE) : ajouter à une quantité inconnue est impossible, seul « Remplacer » est
+/// proposé (texte : [texteRemplacerSeul]). true = Remplacer, null = Annuler.
+Future<bool?> demanderRemplacerSeul(BuildContext context, {required String nom, required int saisie}) {
+  return showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) {
+      final nv = ctx.nv;
+      return NvCadreDialogue(
+        key: const ValueKey('nv-choix-remplacer-seul'),
+        icone: Icons.priority_high,
+        titre: 'Déjà compté',
+        message: nom,
+        contenu: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: nv.attente.bg, borderRadius: BorderRadius.circular(12)),
+          child: Text('Ce produit a déjà été compté. $texteRemplacerSeul',
+              textAlign: TextAlign.center, style: TextStyle(color: nv.attente.fg, fontSize: 15)),
+        ),
+        boutons: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          FilledButton(
+            key: const ValueKey('nv-remplacer'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: FittedBox(fit: BoxFit.scaleDown, child: TexteFleche('Remplacer', '$saisie')),
+          ),
+          const SizedBox(height: 4),
+          nvBoutonFenetre(ctx, libelle: 'Annuler', genre: NvGenre.discret, onPressed: () => Navigator.of(ctx).pop(null)),
+        ]),
+      );
+    },
+  );
+}
+
 /// Seuil « grande quantité » : confirmation explicite.
 Future<bool> confirmerGrandeQuantite(BuildContext context, int total) async {
   final r = await nvDialogue<bool>(
@@ -101,20 +136,21 @@ Future<Product?> choisirParmi(BuildContext context, String code, List<Product> p
 
 /// Le produit est-il déjà compté (cumul) ? Saisie en attente sur l'appareil, sinon serveur ; en cas
 /// d'échec, l'opérateur réessaie ou annule (ok: false → rien n'est enregistré).
-Future<({bool ok, int? quantite})> verifierDejaCompte(
+/// [masquee] (5.1.0) : déjà compté, quantité non communiquée par le serveur ([quantite] null).
+Future<({bool ok, int? quantite, bool masquee})> verifierDejaCompte(
     BuildContext ctx, ApiService api, SaisieQueue? queue, String inventoryId, Product product) async {
   final locale = queue?.ligne(inventoryId, product.id);
-  if (locale != null && locale.enAttente) return (ok: true, quantite: locale.quantite);
+  if (locale != null && locale.enAttente) return (ok: true, quantite: locale.quantite, masquee: false);
   while (true) {
-    if (!ctx.mounted) return (ok: false, quantite: null);
+    if (!ctx.mounted) return (ok: false, quantite: null, masquee: false);
     showDialog<void>(context: ctx, barrierDismissible: false, builder: (_) => const Center(child: CircularProgressIndicator()));
     try {
-      final q = await api.verifierDejaCompte(inventoryId, product.produitCip, ligneId: product.id);
+      final r = await api.verifierDejaCompteEtat(inventoryId, product.produitCip, ligneId: product.id);
       if (ctx.mounted) Navigator.of(ctx).pop();
-      return (ok: true, quantite: q);
+      return (ok: true, quantite: r.quantite, masquee: r.compte && r.quantite == null);
     } on ApiLoadException catch (e) {
       if (ctx.mounted) Navigator.of(ctx).pop();
-      if (!ctx.mounted) return (ok: false, quantite: null);
+      if (!ctx.mounted) return (ok: false, quantite: null, masquee: false);
       final reessayer = await nvDialogue<bool>(
         ctx,
         fermable: false,
@@ -129,7 +165,7 @@ Future<({bool ok, int? quantite})> verifierDejaCompte(
           NvBouton('Réessayer', true, genre: NvGenre.principal),
         ],
       );
-      if (reessayer != true) return (ok: false, quantite: null);
+      if (reessayer != true) return (ok: false, quantite: null, masquee: false);
     }
   }
 }
@@ -163,8 +199,10 @@ class ContexteFeuille {
 
 /// Ouvre la feuille de quantité pour [product]. [dejaCompte] : quantité déjà comptée connue ;
 /// [correction] : quantité actuelle d'une saisie du journal (remplacée, sans question).
+/// [dejaCompteMasque] (5.1.0) : déjà compté, quantité non communiquée par le serveur.
 /// Se termine quand la feuille est fermée.
-Future<void> ouvrirFeuilleQuantite(BuildContext context, ContexteFeuille c, Product product, {int? dejaCompte, int? correction}) async {
+Future<void> ouvrirFeuilleQuantite(BuildContext context, ContexteFeuille c, Product product,
+    {int? dejaCompte, int? correction, bool dejaCompteMasque = false}) async {
   final proposee = correction ?? c.config.quantiteScanDefaut;
   final qte = ValueNotifier<String>(proposee?.toString() ?? '');
   final estProposee = ValueNotifier<bool>(proposee != null);
@@ -197,7 +235,11 @@ Future<void> ouvrirFeuilleQuantite(BuildContext context, ContexteFeuille c, Prod
         final verif = await verifierDejaCompte(ctx, c.api, c.provider.queue, c.inventoryId, product);
         if (!verif.ok) return; // rien n'est enregistré, la feuille reste ouverte
         final existant = verif.quantite;
-        if (existant != null && ctx.mounted) {
+        if (verif.masquee && ctx.mounted) {
+          // 5.1.0 : quantité déjà comptée non communiquée → « Remplacer » seul (choix de la feuille ou fenêtre).
+          final remplacer = ajouter == false && dejaCompteMasque ? true : await demanderRemplacerSeul(ctx, nom: product.produitName, saisie: saisie);
+          if (remplacer != true) return;
+        } else if (existant != null && ctx.mounted) {
           // Choix fait sur la feuille, valable seulement si la quantité vérifiée est celle affichée.
           final choix = ajouter != null && existant == dejaCompte
               ? ajouter
@@ -274,6 +316,7 @@ Future<void> ouvrirFeuilleQuantite(BuildContext context, ContexteFeuille c, Prod
             product: product,
             config: c.config,
             dejaCompte: dejaCompte,
+            dejaCompteMasque: dejaCompteMasque && dejaCompte == null,
             correction: correction,
             qte: qte,
             estProposee: estProposee,
@@ -304,6 +347,7 @@ class _FeuilleQuantite extends StatelessWidget {
   final Product product;
   final AppConfig config;
   final int? dejaCompte;
+  final bool dejaCompteMasque;
   final int? correction;
   final ValueNotifier<String> qte;
   final ValueNotifier<bool> estProposee;
@@ -316,6 +360,7 @@ class _FeuilleQuantite extends StatelessWidget {
     required this.product,
     required this.config,
     required this.dejaCompte,
+    this.dejaCompteMasque = false,
     required this.correction,
     required this.qte,
     required this.estProposee,
@@ -329,6 +374,8 @@ class _FeuilleQuantite extends StatelessWidget {
   Widget build(BuildContext context) {
     final nv = context.nv;
     final choixSurFeuille = config.isCumulEnabled && correction == null && dejaCompte != null;
+    // 5.1.0 : déjà compté, quantité non communiquée : « Remplacer » seul sur la feuille.
+    final remplacerSeul = config.isCumulEnabled && correction == null && dejaCompte == null && dejaCompteMasque;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
@@ -356,9 +403,10 @@ class _FeuilleQuantite extends StatelessWidget {
               Wrap(spacing: 12, children: [
                 Text('PA ${francs(product.produitPrixAchat)}', style: TextStyle(color: nv.gris, fontSize: 13.5)),
                 Text('PV ${francs(product.produitPrixUni)}', style: TextStyle(color: nv.gris, fontSize: 13.5)),
-                if (config.showTheoreticalStock)
+                // 5.1.0 : stock théorique non communiqué par le serveur → rien (jamais « 0 »).
+                if (config.showTheoreticalStock && product.quantiteInitiale != null)
                   Text('Stock théo. ${product.quantiteInitiale}',
-                      style: TextStyle(color: product.quantiteInitiale < 0 ? nv.erreur.fg : nv.ok.fg, fontSize: 13.5, fontWeight: FontWeight.bold)),
+                      style: TextStyle(color: product.quantiteInitiale! < 0 ? nv.erreur.fg : nv.ok.fg, fontSize: 13.5, fontWeight: FontWeight.bold)),
               ]),
               if (correction != null) ...[
                 const SizedBox(height: 10),
@@ -386,6 +434,31 @@ class _FeuilleQuantite extends StatelessWidget {
                       style: TextStyle(color: nv.attente.fg, fontSize: 15),
                     ),
                   ),
+                ),
+              ] else if (dejaCompteMasque) ...[
+                const SizedBox(height: 10),
+                Container(
+                  key: const ValueKey('bandeau-deja-compte'),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: nv.attente.bg, borderRadius: BorderRadius.circular(12), border: Border.all(color: nv.attente.fg.withValues(alpha: 0.3))),
+                  child: Text(
+                    config.isCumulEnabled ? 'Déjà compté. $texteRemplacerSeul' : 'Déjà compté — votre saisie remplacera la quantité.',
+                    style: TextStyle(color: nv.attente.fg, fontSize: 15),
+                  ),
+                ),
+              ],
+              if (remplacerSeul) ...[
+                const SizedBox(height: 10),
+                ValueListenableBuilder<String>(
+                  valueListenable: qte,
+                  builder: (_, v, __) {
+                    final n = SaisieInput.parseQuantite(v);
+                    return ElevatedButton(
+                      key: const ValueKey('nv-feuille-remplacer'),
+                      onPressed: n == null ? null : () => onKey('OK', ajouter: false),
+                      child: FittedBox(fit: BoxFit.scaleDown, child: TexteFleche('Remplacer', '${n ?? '…'}')),
+                    );
+                  },
                 ),
               ],
               if (choixSurFeuille) ...[

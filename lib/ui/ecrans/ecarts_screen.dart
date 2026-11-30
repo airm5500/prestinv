@@ -40,16 +40,22 @@ import 'package:provider/provider.dart';
 enum TriEcarts { valeur, manquants, surplus }
 
 /// Valeur d'un écart au prix d'achat (F CFA).
-double valeurEcart(Product p) => (p.quantiteSaisie - p.quantiteInitiale) * p.produitPrixAchat;
+/// 5.1.0 (demande 75) : null si l'écart n'est pas calculable (stock théorique ou quantité comptée non
+/// communiqués par le serveur) — jamais calculé avec un 0.
+double? valeurEcart(Product p) {
+  final e = p.ecart;
+  return e == null ? null : e * p.produitPrixAchat;
+}
 
-/// Liste triée / filtrée (tri par valeur absolue décroissante).
+/// Liste triée / filtrée (tri par valeur absolue décroissante). Écarts non calculables (5.1.0) : ordre du
+/// serveur gardé, jamais classés manquants ni surplus.
 List<Product> trierEcarts(List<Product> ps, TriEcarts tri) {
   final l = switch (tri) {
     TriEcarts.valeur => List<Product>.of(ps),
-    TriEcarts.manquants => ps.where((p) => p.quantiteSaisie < p.quantiteInitiale).toList(),
-    TriEcarts.surplus => ps.where((p) => p.quantiteSaisie > p.quantiteInitiale).toList(),
+    TriEcarts.manquants => ps.where((p) => (p.ecart ?? 0) < 0).toList(),
+    TriEcarts.surplus => ps.where((p) => (p.ecart ?? 0) > 0).toList(),
   };
-  l.sort((a, b) => valeurEcart(b).abs().compareTo(valeurEcart(a).abs()));
+  if (l.every((p) => p.ecart != null)) l.sort((a, b) => valeurEcart(b)!.abs().compareTo(valeurEcart(a)!.abs()));
   return l;
 }
 
@@ -136,7 +142,14 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
         _rayons = r[1] as List<Rayon>;
       } else {
         final ps = await _api.fetchProducts(widget.inventaire.id, widget.rayon!.id);
-        _tous = ps.where((p) => p.quantiteSaisie != p.quantiteInitiale).toList();
+        if (ps.every((p) => p.ecart != null)) {
+          _tous = ps.where((p) => p.aUnEcart).toList();
+        } else {
+          // 5.1.0 : écart non calculable sur l'appareil (quantité non communiquée) : la liste des écarts du
+          // SERVEUR (detailsAllEcarts) fait foi, limitée aux lignes de ce rayon.
+          final ids = {for (final p in ps) p.id};
+          _tous = (await _api.fetchGlobalVariances(widget.inventaire.id)).where((p) => ids.contains(p.id)).toList();
+        }
       }
       if (!mounted) return;
       setState(() {
@@ -239,8 +252,9 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
   void _selectionner(int i) => _maj(() {
         _index = i;
         // Quantité déjà comptée masquée : rien n'est pré-rempli (sinon elle se lirait dans le champ).
-        _saisie = _compteMasque ? '' : '${_affiches[i].quantiteSaisie}';
-        _preRempli = !_compteMasque;
+        final q = _affiches[i].quantiteSaisie;
+        _saisie = _compteMasque || q == null ? '' : '$q';
+        _preRempli = !_compteMasque && q != null;
         _erreurCorr = null;
       });
 
@@ -281,6 +295,19 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
         _preRempli = false;
         _erreurCorr = null;
       });
+    }
+  }
+
+  /// 5.1.0 : « Garder » sur une ligne dont la quantité comptée n'est pas communiquée : rien n'est envoyé
+  /// (la quantité du serveur reste telle quelle), la ligne est marquée vérifiée.
+  void _garderSansEnvoi(int i) {
+    _maj(() => _verifies.add(_affiches[i].id));
+    if (i < _affiches.length - 1) {
+      _selectionner(i + 1);
+    } else {
+      if (_feuille) Navigator.of(context).pop();
+      nvMessage(context, 'Fin de la liste atteinte.', ton: context.nv.info);
+      _maj(() => _index = _large ? i : null);
     }
   }
 
@@ -400,10 +427,14 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
 
   // ---------- Affichage ----------
 
+  /// 5.1.0 : bilan calculable (toutes les quantités communiquées).
+  bool get _bilanConnu => _affiches.every((p) => p.ecart != null);
+
   ({double manquants, double surplus}) get _bilan {
     double m = 0, s = 0;
     for (final p in _affiches) {
       final v = valeurEcart(p);
+      if (v == null) continue;
       if (v < 0) m += v;
       if (v > 0) s += v;
     }
@@ -422,10 +453,12 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
     }
     final p = _affiches[i];
     final nouveau = SaisieInput.parseQuantite(_saisie);
-    final ecartApres = nouveau == null ? null : nouveau - p.quantiteInitiale;
-    final ecart = p.quantiteSaisie - p.quantiteInitiale;
-    final theo = config.showTheoreticalStock ? '${p.quantiteInitiale}' : '***';
-    final compte = config.masquerDejaCompte ? '•••' : '${p.quantiteSaisie}';
+    final qi = p.quantiteInitiale;
+    final ecartApres = nouveau == null || qi == null ? null : nouveau - qi;
+    final ecart = p.ecart;
+    // 5.1.0 : quantité non communiquée par le serveur → affichée masquée, jamais « 0 ».
+    final theo = config.showTheoreticalStock && qi != null ? '$qi' : '***';
+    final compte = config.masquerDejaCompte || p.quantiteSaisie == null ? '•••' : '${p.quantiteSaisie}';
     final couleurEcart = ecartApres == null ? nv.gris : (ecartApres < 0 ? nv.manquant : (ecartApres > 0 ? nv.surplus : nv.ok.fg));
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
@@ -440,7 +473,7 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
                   style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: nv.encre)),
             ),
             const SizedBox(width: 8),
-            Pastille(signe(ecart), ton: ecart < 0 ? nv.erreur : nv.ok),
+            if (ecart != null) Pastille(signe(ecart), ton: ecart < 0 ? nv.erreur : nv.ok),
           ]),
           Text(
             [
@@ -497,8 +530,11 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
             Expanded(
               child: OutlinedButton(
                 key: const ValueKey('nv-garder'),
-                onPressed: _envoi ? null : () => _corriger(garder: p.quantiteSaisie),
-                child: FittedBox(fit: BoxFit.scaleDown, child: Text(config.masquerDejaCompte ? 'Garder' : 'Garder ${p.quantiteSaisie}')),
+                // 5.1.0 : quantité comptée non communiquée → « Garder » n'envoie rien (elle reste telle quelle
+                // sur le serveur) : la ligne est seulement marquée vérifiée.
+                onPressed: _envoi ? null : () => p.quantiteSaisie == null ? _garderSansEnvoi(i) : _corriger(garder: p.quantiteSaisie),
+                child: FittedBox(
+                    fit: BoxFit.scaleDown, child: Text(config.masquerDejaCompte || p.quantiteSaisie == null ? 'Garder' : 'Garder ${p.quantiteSaisie}')),
               ),
             ),
             const SizedBox(width: 8),
@@ -529,20 +565,20 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
   Widget _carte(BuildContext context, int i) {
     final p = _affiches[i];
     final nv = context.nv;
-    final e = p.quantiteSaisie - p.quantiteInitiale;
+    final e = p.ecart;
     final v = valeurEcart(p);
     final ok = _verifies.contains(p.id);
     final config = context.read<AppConfig>();
-    final theo = config.showTheoreticalStock ? '${p.quantiteInitiale}' : '***';
-    final compte = config.masquerDejaCompte ? '•••' : '${p.quantiteSaisie}';
-    final couleur = e < 0 ? nv.manquant : (e > 0 ? nv.surplus : nv.gris);
+    final theo = config.showTheoreticalStock && p.quantiteInitiale != null ? '${p.quantiteInitiale}' : '***';
+    final compte = config.masquerDejaCompte || p.quantiteSaisie == null ? '•••' : '${p.quantiteSaisie}';
+    final couleur = e == null ? nv.gris : (e < 0 ? nv.manquant : (e > 0 ? nv.surplus : nv.gris));
     return Opacity(
       opacity: ok ? 0.75 : 1,
       child: SoftCard(
         key: ValueKey('nv-ecart-${p.id}'),
-        bande: e < 0 ? Pal.red : (e > 0 ? Pal.green : nv.ligne),
+        bande: e == null ? nv.ligne : (e < 0 ? Pal.red : (e > 0 ? Pal.green : nv.ligne)),
         onTap: () => _ouvrir(i),
-        semantique: '${p.produitName}, écart ${signe(e)}, ${francs(v, signeExplicite: true)}${ok ? ', vérifié' : ', à vérifier'}',
+        semantique: '${p.produitName}, ${e == null || v == null ? 'écart non communiqué' : 'écart ${signe(e)}, ${francs(v, signeExplicite: true)}'}${ok ? ', vérifié' : ', à vérifier'}',
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
         child: Row(children: [
           Expanded(
@@ -560,10 +596,11 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
             ]),
           ),
           const SizedBox(width: 8),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text(signe(e), style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: couleur)),
-            Text(francs(v, signeExplicite: true), style: TextStyle(fontSize: 13.5, color: nv.gris)),
-          ]),
+          if (e != null && v != null)
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text(signe(e), style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: couleur)),
+              Text(francs(v, signeExplicite: true), style: TextStyle(fontSize: 13.5, color: nv.gris)),
+            ]),
         ]),
       ),
     );
@@ -602,10 +639,11 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
             separatorBuilder: (_, __) => Divider(height: 1, color: nv.ligne),
             itemBuilder: (context, i) {
               final p = _affiches[i];
-              final e = p.quantiteSaisie - p.quantiteInitiale;
+              final e = p.ecart;
+              final v = valeurEcart(p);
               final ok = _verifies.contains(p.id);
               final sel = i == _index;
-              final couleur = e < 0 ? nv.manquant : (e > 0 ? nv.surplus : nv.gris);
+              final couleur = e == null ? nv.gris : (e < 0 ? nv.manquant : (e > 0 ? nv.surplus : nv.gris));
               return Material(
                 color: sel ? nv.attente.bg : Colors.transparent,
                 child: InkWell(
@@ -617,10 +655,10 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                       child: Row(children: [
                         cellule(p.produitName, a: TextAlign.left, s: TextStyle(fontWeight: FontWeight.w800, color: nv.encre)),
-                        cellule(theoVisible ? '${p.quantiteInitiale}' : '***', s: TextStyle(color: nv.encre), w: 44),
-                        cellule(compteVisible ? '${p.quantiteSaisie}' : '•••', s: TextStyle(color: nv.encre), w: 62),
-                        cellule(signe(e), s: TextStyle(color: couleur, fontWeight: FontWeight.w900), w: 50),
-                        cellule(francs(valeurEcart(p), signeExplicite: true), s: TextStyle(color: nv.encre), w: 98),
+                        cellule(theoVisible && p.quantiteInitiale != null ? '${p.quantiteInitiale}' : '***', s: TextStyle(color: nv.encre), w: 44),
+                        cellule(compteVisible && p.quantiteSaisie != null ? '${p.quantiteSaisie}' : '•••', s: TextStyle(color: nv.encre), w: 62),
+                        cellule(e == null ? '—' : signe(e), s: TextStyle(color: couleur, fontWeight: FontWeight.w900), w: 50),
+                        cellule(v == null ? '—' : francs(v, signeExplicite: true), s: TextStyle(color: nv.encre), w: 98),
                         const SizedBox(width: 12),
                         SizedBox(
                           width: 104,
@@ -645,6 +683,14 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
     final nv = context.nv;
     final b = _bilan;
     final total = b.surplus - b.manquants;
+    if (!_bilanConnu) {
+      // 5.1.0 : bilan non calculable (quantité non communiquée par le serveur) — jamais calculé avec un 0.
+      return SoftCard(
+        key: const ValueKey('nv-bilan'),
+        padding: EdgeInsets.all(compact ? 12 : 16),
+        child: Text(texteEcartsNonCalculables, key: const ValueKey('nv-bilan-non-calculable'), style: TextStyle(color: nv.gris, fontSize: 13.5)),
+      );
+    }
     return SoftCard(
       key: const ValueKey('nv-bilan'),
       padding: EdgeInsets.all(compact ? 12 : 16),
@@ -815,9 +861,10 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
             ? const []
             : [
                 Row(children: [
-                  Expanded(child: KpiTile(francs(b.manquants), 'Manquants (F)')),
+                  // 5.1.0 : écart non calculable (quantité non communiquée) → « — », jamais « 0 F ».
+                  Expanded(child: KpiTile(_bilanConnu ? francs(b.manquants) : '—', 'Manquants (F)')),
                   const SizedBox(width: 8),
-                  Expanded(child: KpiTile(francs(b.surplus, signeExplicite: true), 'Surplus (F)')),
+                  Expanded(child: KpiTile(_bilanConnu ? francs(b.surplus, signeExplicite: true) : '—', 'Surplus (F)')),
                   const SizedBox(width: 8),
                   Expanded(child: KpiTile('$aVerifier / ${_affiches.length}', 'À vérifier', highlight: true)),
                 ]),

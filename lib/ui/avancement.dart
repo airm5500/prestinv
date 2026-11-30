@@ -207,6 +207,7 @@ class AvancementCalcul extends ChangeNotifier {
       final comptes = <int>{};
       var produits = 0;
       var ecarts = 0;
+      var ecartsConnus = true; // 5.1.0 : quantité non communiquée par le serveur → nombre d'écarts inconnu
       var tousLus = true;
       var echecsReseau = 0;
       ApiLoadException? dernierEchec;
@@ -224,7 +225,11 @@ class AvancementCalcul extends ChangeNotifier {
             final id = l['id'];
             if (id is num) comptes.add(id.toInt());
             final q = l['quantiteSaisie'], t = l['quantiteInitiale'];
-            if (q is num && t is num && q != t) ecarts++;
+            if (q is num && t is num) {
+              if (q != t) ecarts++;
+            } else if (!l.containsKey('quantiteSaisie') || !l.containsKey('quantiteInitiale')) {
+              ecartsConnus = false;
+            }
           }
           produits += touches.length + restants.length;
           echecsReseau = 0;
@@ -246,7 +251,7 @@ class AvancementCalcul extends ChangeNotifier {
         // Comptes en produits seulement si tous les rayons ont été lus (sinon : par rayons).
         totalProduits: tousLus ? produits : null,
         comptes: tousLus ? comptes : null,
-        ecarts: tousLus ? ecarts : null,
+        ecarts: tousLus && ecartsConnus ? ecarts : null,
       ));
       if (annule()) return FinAvancement.annule;
       _enCours = false;

@@ -38,9 +38,17 @@ class AuthProvider with ChangeNotifier {
       String nom = '',
       String officine = '',
       String? typeAccueil = 'dashboard',
-      bool? droitCreation}) {
+      bool? droitCreation,
+      DroitsInventaire? droitsInventaire}) {
     _user = AppUser(
-        id: login, login: login, firstName: prenom ?? login, lastName: nom, officine: officine, typeAccueil: typeAccueil, droitCreation: droitCreation);
+        id: login,
+        login: login,
+        firstName: prenom ?? login,
+        lastName: nom,
+        officine: officine,
+        typeAccueil: typeAccueil,
+        droitCreation: droitCreation,
+        droitsInventaire: droitsInventaire);
     _sessionCookie = cookie;
     _isLoggedIn = true;
     notifyListeners();
@@ -72,6 +80,8 @@ class AuthProvider with ChangeNotifier {
         if (responseData['success'] == true) {
           _user = AppUser.fromJson(responseData);
           _isLoggedIn = true;
+          // 5.1.0 (demande 75) : droits d'inventaire du serveur à jour ; ancien serveur → réglages de l'appareil.
+          appConfig.appliquerDroitsServeur(_user!.droitsInventaire);
           // 4.15 : serveur à jour (réponse avec `role` / `droits`, demande 10) → routes récentes essayées.
           ApiService.noterServeur(appConfig.currentApiUrl, recent: responseData['droits'] is Map || responseData['role'] is Map);
           _parseAndSetCookie(response);
@@ -150,6 +160,7 @@ class AuthProvider with ChangeNotifier {
     _user = null;
     _sessionCookie = null;
     _isLoggedIn = false;
+    appConfig.appliquerDroitsServeur(null);
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('sessionCookie');

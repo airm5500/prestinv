@@ -81,12 +81,22 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
     }
   }
 
-  ({double achat, double vente, double ecart}) get _totaux {
-    double a = 0, v = 0, e = 0;
+  /// Totaux ; null = non calculable (5.1.0 : quantité non communiquée par le serveur — jamais comptée 0).
+  ({double? achat, double? vente, double? ecart}) get _totaux {
+    double? a = 0, v = 0, e = 0;
     for (final p in _produits ?? const <Product>[]) {
-      a += p.quantiteSaisie * p.produitPrixAchat;
-      v += p.quantiteSaisie * p.produitPrixUni;
-      e += (p.quantiteSaisie - p.quantiteInitiale) * p.produitPrixAchat;
+      final qs = p.quantiteSaisie, ec = p.ecart;
+      if (qs == null) {
+        a = v = null;
+      } else if (a != null) {
+        a += qs * p.produitPrixAchat;
+        v = v! + qs * p.produitPrixUni;
+      }
+      if (ec == null) {
+        e = null;
+      } else if (e != null) {
+        e += ec * p.produitPrixAchat;
+      }
     }
     return (achat: a, vente: v, ecart: e);
   }
@@ -153,7 +163,10 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
     final nbComptes = tous?.where((p) => _compte(p, q)).length ?? 0;
     final t = _totaux;
     final numeros = {for (var i = 0; i < (tous?.length ?? 0); i++) tous![i].id: i + 1};
-    String theo(Product p) => theoVisible ? '${p.quantiteInitiale}' : '***';
+    String theo(Product p) => theoVisible ? qteTexte(p.quantiteInitiale) : '***';
+    // 5.1.0 : colonnes dont la quantité n'est pas communiquée par le serveur : retirées.
+    final col = ColonnesQuantites.pour(tous ?? const <Product>[]);
+    final theoCol = (tous ?? const <Product>[]).every((p) => p.stockTheoriqueConnu);
     Widget corps;
     if (_erreur != null) {
       corps = NvErreur(_erreur!, onRetry: _charger);
@@ -175,24 +188,25 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
                 headingTextStyle: TextStyle(color: nv.gris, fontWeight: FontWeight.bold),
                 dataTextStyle: TextStyle(color: nv.encre, fontWeight: FontWeight.w600),
                 showCheckboxColumn: false,
-                columns: const [
-                  DataColumn(label: Text('N°'), numeric: true),
-                  DataColumn(label: Text('Désignation')),
-                  DataColumn(label: Text('Écart'), numeric: true),
-                  DataColumn(label: Text('Compté'), numeric: true),
-                  DataColumn(label: Text('Théo.'), numeric: true),
-                  DataColumn(label: Text('Valeur écart'), numeric: true),
+                columns: [
+                  const DataColumn(label: Text('N°'), numeric: true),
+                  const DataColumn(label: Text('Désignation')),
+                  if (col.ecart) const DataColumn(label: Text('Écart'), numeric: true),
+                  if (col.compte) const DataColumn(label: Text('Compté'), numeric: true),
+                  if (theoCol) const DataColumn(label: Text('Théo.'), numeric: true),
+                  if (col.ecart) const DataColumn(label: Text('Valeur écart'), numeric: true),
                 ],
                 rows: [
                   for (final p in ps)
                     DataRow(onSelectChanged: widget.retourSaisie ? (_) => Navigator.of(context).pop(p) : null, cells: [
                       DataCell(Text('${numeros[p.id]}')),
                       DataCell(ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420), child: Text(p.produitName, overflow: TextOverflow.ellipsis))),
-                      DataCell(Text(signe(p.quantiteSaisie - p.quantiteInitiale), style: TextStyle(color: _couleur(context, p), fontWeight: FontWeight.bold))),
-                      DataCell(Text('${p.quantiteSaisie}')),
-                      DataCell(Text(theo(p))),
-                      DataCell(Text(francs((p.quantiteSaisie - p.quantiteInitiale) * p.produitPrixAchat, signeExplicite: true),
-                          style: TextStyle(color: _couleur(context, p), fontWeight: FontWeight.bold))),
+                      if (col.ecart) DataCell(Text(signe(p.ecart!), style: TextStyle(color: _couleur(context, p), fontWeight: FontWeight.bold))),
+                      if (col.compte) DataCell(Text('${p.quantiteSaisie}')),
+                      if (theoCol) DataCell(Text(theo(p))),
+                      if (col.ecart)
+                        DataCell(Text(francs(p.ecart! * p.produitPrixAchat, signeExplicite: true),
+                            style: TextStyle(color: _couleur(context, p), fontWeight: FontWeight.bold))),
                     ]),
                 ],
               ),
@@ -208,7 +222,7 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
           for (final p in ps)
             SoftCard(
               key: ValueKey('nv-recap-${p.id}'),
-              bande: p.quantiteSaisie < p.quantiteInitiale ? Pal.red : (p.quantiteSaisie > p.quantiteInitiale ? Pal.green : null),
+              bande: (p.ecart ?? 0) < 0 ? Pal.red : ((p.ecart ?? 0) > 0 ? Pal.green : null),
               onTap: widget.retourSaisie ? () => Navigator.of(context).pop(p) : null,
               semantique: '${numeros[p.id]}. ${p.produitName}',
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
@@ -217,14 +231,24 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(p.produitName, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, color: nv.encre)),
-                    Text(_compte(p, q) ? 'Théo ${theo(p)} · compté ${q?.ligne(widget.inventoryId, p.id)?.quantite ?? p.quantiteSaisie}' : 'Théo ${theo(p)} · pas compté',
+                    Text(
+                        [
+                          if (p.stockTheoriqueConnu) 'Théo ${theo(p)}',
+                          if (!_compte(p, q))
+                            'pas compté'
+                          else if ((q?.ligne(widget.inventoryId, p.id)?.quantite ?? p.quantiteSaisie) case final c?)
+                            'compté $c'
+                          else
+                            'compté',
+                        ].join(' · '),
                         style: TextStyle(color: nv.gris, fontSize: 13.5)),
                   ]),
                 ),
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Text(signe(p.quantiteSaisie - p.quantiteInitiale), style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: _couleur(context, p))),
-                  Text(francs((p.quantiteSaisie - p.quantiteInitiale) * p.produitPrixAchat, signeExplicite: true), style: TextStyle(color: nv.gris, fontSize: 13)),
-                ]),
+                if (p.ecart case final e?)
+                  Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    Text(signe(e), style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: _couleur(context, p))),
+                    Text(francs(e * p.produitPrixAchat, signeExplicite: true), style: TextStyle(color: nv.gris, fontSize: 13)),
+                  ]),
               ]),
             ),
         ], cols, spacing: 8),
@@ -251,11 +275,12 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
       header: [
         ...filtres,
         Row(children: [
-          Expanded(child: KpiTile(francs(t.achat), 'Total achat')),
+          // 5.1.0 : total non calculable (quantité non communiquée) → « — », jamais 0.
+          Expanded(child: KpiTile(t.achat == null ? '—' : francs(t.achat!), 'Total achat')),
           const SizedBox(width: 8),
-          Expanded(child: KpiTile(francs(t.vente), 'Total vente')),
+          Expanded(child: KpiTile(t.vente == null ? '—' : francs(t.vente!), 'Total vente')),
           const SizedBox(width: 8),
-          Expanded(child: KpiTile(francs(t.ecart, signeExplicite: true), 'Écart valorisé', highlight: true)),
+          Expanded(child: KpiTile(t.ecart == null ? '—' : francs(t.ecart!, signeExplicite: true), 'Écart valorisé', highlight: true)),
         ]),
       ],
       body: corps,
@@ -263,7 +288,7 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
   }
 
   Color _couleur(BuildContext context, Product p) {
-    final e = p.quantiteSaisie - p.quantiteInitiale;
+    final e = p.ecart ?? 0;
     return e < 0 ? context.nv.manquant : (e > 0 ? context.nv.surplus : context.nv.gris);
   }
 }

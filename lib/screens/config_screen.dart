@@ -84,9 +84,10 @@ class _ConfigScreenState extends State<ConfigScreen> {
     _exportPathController.text = appConfig.networkExportPath;
     _sendReminderController.text = appConfig.sendReminderMinutes.toString();
 
-    _showStockValue = appConfig.showTheoreticalStock;
+    // Valeurs de l'appareil (5.1.0 : celles du serveur ne sont jamais enregistrées sur l'appareil).
+    _showStockValue = appConfig.showTheoreticalStockAppareil;
     // CORRECTION : Initialisation de la variable (sinon crash)
-    _isCumulEnabled = appConfig.isCumulEnabled;
+    _isCumulEnabled = appConfig.isCumulEnabledAppareil;
     _sonScan = appConfig.sonScan;
     _vibrationScan = appConfig.vibrationScan;
     _quantiteScanController.text = appConfig.quantiteScanDefaut?.toString() ?? '';
@@ -300,6 +301,30 @@ class _ConfigScreenState extends State<ConfigScreen> {
             TextFormField(controller: _sendReminderController, validator: (v) => SaisieInput.erreurEntier(v, 0, 600, 'Rappel'), decoration: const InputDecoration(labelText: 'Rappel d\'envoi (minutes, 0=désactivé)', border: OutlineInputBorder()), keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly]),
             const SizedBox(height: 16),
             TextFormField(controller: _exportPathController, maxLength: 200, decoration: const InputDecoration(labelText: 'Chemin réseau pour nom de fichier (Optionnel)', hintText: 'ex: \\\\SERVEUR\\partage', border: OutlineInputBorder())),
+            if (appConfig.reglagesServeur) ...[
+              // 5.1.0 (demande 75) : serveur à jour → droits du compte, en lecture seule.
+              SwitchListTile(
+                  key: const ValueKey('serveur-stock'),
+                  title: const Text('Afficher le stock théorique'),
+                  subtitle: const Text(texteDefiniSurServeur),
+                  contentPadding: EdgeInsets.zero,
+                  value: appConfig.showTheoreticalStock,
+                  onChanged: null),
+              SwitchListTile(
+                  key: const ValueKey('serveur-cumul'),
+                  title: const Text('Activer le Cumul de quantité'),
+                  subtitle: const Text(texteDefiniSurServeur),
+                  contentPadding: EdgeInsets.zero,
+                  value: appConfig.isCumulEnabled,
+                  onChanged: null),
+              SwitchListTile(
+                  key: const ValueKey('serveur-masquer-deja-compte'),
+                  title: const Text('Masquer la quantité déjà comptée'),
+                  subtitle: const Text(texteDefiniSurServeur),
+                  contentPadding: EdgeInsets.zero,
+                  value: appConfig.masquerDejaCompte,
+                  onChanged: null),
+            ] else ...[
             SwitchListTile(title: const Text('Afficher le stock théorique'), contentPadding: EdgeInsets.zero, value: _showStockValue, onChanged: (bool value) => setState(() => _showStockValue = value)),
 
             // Switch CUMUL
@@ -310,6 +335,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
               value: _isCumulEnabled,
               onChanged: (bool value) => setState(() => _isCumulEnabled = value),
             ),
+            ],
 
             SwitchListTile(
               title: const Text('Mode d\'envoi'),

@@ -201,10 +201,14 @@ mixin SaisieCommune<T extends StatefulWidget> on State<T>, DouchetteCibleMixin<T
     return null;
   }
 
+  /// 5.1.0 : compté sur le serveur, quantité non communiquée (et aucune saisie de l'appareil).
+  bool dejaCompteMasque(Product p) => queue?.ligne(inventoryId, p.id) == null && p.compteQuantiteMasquee;
+
   Future<void> ouvrirProduitScanne(Product p) async {
     produitsVus[p.id] = p;
     final deja = dejaCompteConnu(p);
-    retour(deja != null ? TypeRetour.dejaCompte : TypeRetour.succes);
+    final masque = deja == null && dejaCompteMasque(p);
+    retour(deja != null || masque ? TypeRetour.dejaCompte : TypeRetour.succes);
     champScanCtrl.clear();
     if (afficherResultats) {
       setState(() {
@@ -212,7 +216,7 @@ mixin SaisieCommune<T extends StatefulWidget> on State<T>, DouchetteCibleMixin<T
         resultats = [];
       });
     }
-    await ouvrirFeuille(p, dejaCompte: deja);
+    await ouvrirFeuille(p, dejaCompte: deja, dejaCompteMasque: masque);
   }
 
   /// Correction d'une saisie du journal (la nouvelle quantité remplace la précédente).
@@ -236,7 +240,7 @@ mixin SaisieCommune<T extends StatefulWidget> on State<T>, DouchetteCibleMixin<T
     fileScans.relancer();
   }
 
-  Future<void> ouvrirFeuille(Product p, {int? dejaCompte, int? correction}) async {
+  Future<void> ouvrirFeuille(Product p, {int? dejaCompte, int? correction, bool dejaCompteMasque = false}) async {
     setState(() => feuilleOuverte = true);
     try {
       await ouvrirFeuilleQuantite(
@@ -253,6 +257,7 @@ mixin SaisieCommune<T extends StatefulWidget> on State<T>, DouchetteCibleMixin<T
         p,
         dejaCompte: dejaCompte,
         correction: correction,
+        dejaCompteMasque: dejaCompteMasque,
       );
     } finally {
       if (mounted) {
@@ -430,6 +435,7 @@ mixin SaisieCommune<T extends StatefulWidget> on State<T>, DouchetteCibleMixin<T
 
   void choisirResultat(Product p) {
     produitsVus[p.id] = p;
-    ouvrirFeuille(p, dejaCompte: dejaCompteConnu(p));
+    final deja = dejaCompteConnu(p);
+    ouvrirFeuille(p, dejaCompte: deja, dejaCompteMasque: deja == null && dejaCompteMasque(p));
   }
 }

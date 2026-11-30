@@ -152,7 +152,7 @@ Future<bool> verifierDroitCreation(BuildContext context) async {
       await nvDialogue<void>(context,
           icone: Icons.lock_outline,
           titre: 'Création réservée',
-          message: context.read<AuthProvider>().user?.droitCreation == false
+          message: context.read<AuthProvider>().user?.droitCreationServeur == false
               ? 'Votre compte n\'a pas le droit « Créer un inventaire » dans Prestige. Demandez-le au pharmacien.'
               : 'La création d\'un inventaire est réservée à l\'administrateur et au pharmacien '
                   '(réglage « Autoriser la création d\'inventaire aux autres comptes »).',
@@ -164,7 +164,7 @@ Future<bool> verifierDroitCreation(BuildContext context) async {
 AccesCreation accesCreationDe(BuildContext context) => accesCreation(
       adminOuPharmacien: context.read<AuthProvider>().user?.adminOuPharmacien,
       autresComptesAutorises: context.read<AppConfig>().creationAutresComptes,
-      droitServeur: context.read<AuthProvider>().user?.droitCreation,
+      droitServeur: context.read<AuthProvider>().user?.droitCreationServeur,
     );
 
 class NvAccueilScreen extends StatefulWidget {
@@ -356,7 +356,7 @@ class _NvAccueilScreenState extends State<NvAccueilScreen> {
     final local = config.apiMode == ApiMode.local;
     final jours = licence.daysRemaining;
     final acces = accesCreation(
-        adminOuPharmacien: user?.adminOuPharmacien, autresComptesAutorises: config.creationAutresComptes, droitServeur: user?.droitCreation);
+        adminOuPharmacien: user?.adminOuPharmacien, autresComptesAutorises: config.creationAutresComptes, droitServeur: user?.droitCreationServeur);
 
     final enTete = <Widget>[
       Wrap(spacing: 8, runSpacing: 8, children: [

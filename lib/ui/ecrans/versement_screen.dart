@@ -8,6 +8,7 @@ import 'package:prestinv/api/api_service.dart';
 import 'package:prestinv/collecte/collecte_store.dart';
 import 'package:prestinv/collecte/versement.dart';
 import 'package:prestinv/config/app_config.dart';
+import 'package:prestinv/models/product.dart';
 import 'package:prestinv/models/collected_item.dart';
 import 'package:prestinv/models/inventory.dart';
 import 'package:prestinv/providers/auth_provider.dart';
@@ -109,7 +110,10 @@ class _NvVersementScreenState extends State<NvVersementScreen> {
       nvMessage(context, 'Rien à verser : toute la collecte est déjà versée.');
       return;
     }
-    var mode = context.read<AppConfig>().isCumulEnabled ? ModeDejaCompte.ajouter : ModeDejaCompte.remplacer;
+    // 5.1.0 : quantité déjà comptée non communiquée par le serveur → « Remplacer » seul (ajouter à une quantité
+    // inconnue est impossible).
+    final remplacerSeul = context.read<AppConfig>().dejaCompteNonCommunique;
+    var mode = context.read<AppConfig>().isCumulEnabled && !remplacerSeul ? ModeDejaCompte.ajouter : ModeDejaCompte.remplacer;
     final total = items.fold<int>(0, (s, i) => s + i.quantity);
     final codes = items.map((i) => i.code).toSet().length;
     final ok = await showModalBottomSheet<bool>(
@@ -126,7 +130,8 @@ class _NvVersementScreenState extends State<NvVersementScreen> {
                 const SizedBox(height: 4),
                 Text('$codes code(s), $total unité(s) vers « ${inv.libelle} ».', style: TextStyle(color: nv.gris, fontSize: 15)),
                 const SectionTitre('Produit déjà compté dans cet inventaire'),
-                for (final m in ModeDejaCompte.values) ...[
+                if (remplacerSeul) const Aide(texteRemplacerSeul, key: ValueKey('versement-remplacer-seul')),
+                for (final m in ModeDejaCompte.values.where((m) => !remplacerSeul || m == ModeDejaCompte.remplacer)) ...[
                   SoftCard(
                     key: ValueKey('mode-${m.name}'),
                     onTap: () => setD(() => mode = m),

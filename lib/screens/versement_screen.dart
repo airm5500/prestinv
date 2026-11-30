@@ -7,6 +7,7 @@ import 'package:prestinv/api/api_service.dart';
 import 'package:prestinv/collecte/collecte_store.dart';
 import 'package:prestinv/collecte/versement.dart';
 import 'package:prestinv/config/app_config.dart';
+import 'package:prestinv/models/product.dart';
 import 'package:prestinv/models/collected_item.dart';
 import 'package:prestinv/models/inventory.dart';
 import 'package:prestinv/providers/auth_provider.dart';
@@ -92,7 +93,9 @@ class _VersementScreenState extends State<VersementScreen> {
     }
     final config = context.read<AppConfig>();
     // Réglage existant : Cumul activé → « Ajouter » proposé ; sinon « Remplacer » (comme la saisie).
-    var mode = config.isCumulEnabled ? ModeDejaCompte.ajouter : ModeDejaCompte.remplacer;
+    // 5.1.0 : quantité déjà comptée non communiquée par le serveur → « Remplacer » seul.
+    final remplacerSeul = config.dejaCompteNonCommunique;
+    var mode = config.isCumulEnabled && !remplacerSeul ? ModeDejaCompte.ajouter : ModeDejaCompte.remplacer;
     final total = items.fold<int>(0, (s, i) => s + i.quantity);
     final codes = items.map((i) => i.code).toSet().length;
     final ok = await showDialog<bool>(
@@ -105,7 +108,8 @@ class _VersementScreenState extends State<VersementScreen> {
             Text('$codes code(s), $total unité(s) vers « ${inv.libelle} ».'),
             const SizedBox(height: 12),
             const Text('Si un produit est DÉJÀ COMPTÉ dans cet inventaire :', style: TextStyle(fontWeight: FontWeight.bold)),
-            for (final m in ModeDejaCompte.values)
+            if (remplacerSeul) const Text(texteRemplacerSeul, key: ValueKey('versement-remplacer-seul')),
+            for (final m in ModeDejaCompte.values.where((m) => !remplacerSeul || m == ModeDejaCompte.remplacer))
               RadioListTile<ModeDejaCompte>(
                 key: ValueKey('mode-${m.name}'),
                 contentPadding: EdgeInsets.zero,

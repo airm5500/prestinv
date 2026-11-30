@@ -51,8 +51,10 @@ extension FiltreStockLibelle on FiltreStock {
         FiltreStock.egal => 'Égal à (=)',
         FiltreStock.different => 'Différent de (≠)',
       };
-  bool garde(int stock, int v) => switch (this) {
+  /// 5.1.0 : stock théorique non communiqué (null) : la ligne ne remplit aucune condition sur le stock.
+  bool garde(int? stock, int v) => switch (this) {
         FiltreStock.aucun => true,
+        _ when stock == null => false,
         FiltreStock.inferieur => stock < v,
         FiltreStock.superieur => stock > v,
         FiltreStock.inferieurEgal => stock <= v,
@@ -359,7 +361,7 @@ class _NvRestantsScreenState extends State<NvRestantsScreen> {
                     Text('CIP ${p.produitCip}${p.locationLabel != null ? ' · ${p.locationLabel}' : ''}', style: TextStyle(color: nv.gris)),
                     const SizedBox(height: 10),
                     Row(children: [
-                      Expanded(child: Chiffre('Stock théorique', config.showTheoreticalStock ? '${p.quantiteInitiale}' : '***')),
+                      Expanded(child: Chiffre('Stock théorique', config.showTheoreticalStock && p.quantiteInitiale != null ? '${p.quantiteInitiale}' : '***')),
                       const SizedBox(width: 8),
                       Expanded(child: Chiffre('Prix achat', francs(p.produitPrixAchat))),
                     ]),
@@ -471,7 +473,7 @@ class _NvRestantsScreenState extends State<NvRestantsScreen> {
                 SoftCard(
                   key: ValueKey('nv-restant-${p.id}'),
                   onTap: () => _saisir(p),
-                  semantique: '${p.produitName}, stock théorique ${config.showTheoreticalStock ? p.quantiteInitiale : 'masqué'}. Toucher pour saisir.',
+                  semantique: '${p.produitName}, stock théorique ${config.showTheoreticalStock && p.quantiteInitiale != null ? p.quantiteInitiale : 'masqué'}. Toucher pour saisir.',
                   padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
                   child: Row(children: [
                     Expanded(
@@ -484,8 +486,8 @@ class _NvRestantsScreenState extends State<NvRestantsScreen> {
                     const SizedBox(width: 8),
                     Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                       Text('théo.', style: TextStyle(color: nv.gris, fontSize: 12)),
-                      Text(config.showTheoreticalStock ? '${p.quantiteInitiale}' : '***',
-                          style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19, color: p.quantiteInitiale < 0 ? nv.manquant : nv.encre)),
+                      Text(config.showTheoreticalStock && p.quantiteInitiale != null ? '${p.quantiteInitiale}' : '***',
+                          style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19, color: (p.quantiteInitiale ?? 0) < 0 ? nv.manquant : nv.encre)),
                     ]),
                   ]),
                 ),

@@ -51,12 +51,12 @@ void main() {
     test('l\'expression de Gradle appliquée au vrai pubspec.yaml donne la version attendue de l\'APK', () {
       final (nom, numero) = _versionApk(_expressionGradle(gradle), pubspec, {});
       expect('$nom+$numero', version);
-      expect('$nom+$numero', '5.0.5+27');
+      expect('$nom+$numero', '5.1.0+28');
     });
 
     test('local.properties périmé (4.10.0+36) : ignoré, la version vient de pubspec.yaml', () {
       final perime = {'flutter.versionName': '4.10.0', 'flutter.versionCode': '36'};
-      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.0.5', 27));
+      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.1.0', 28));
     });
 
     test('repli : pubspec.yaml absent ou sans « version: X.Y.Z+N » → valeurs de Flutter', () {
@@ -129,6 +129,17 @@ void main() {
         expect(n, contains(t), reason: t);
       }
       expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.0.5+27'));
+    });
+
+    test('note de version 5.1.0 (demande 75 B : droits d\'inventaire du serveur)', () {
+      final n = _lire('docs/NOTE_VERSION_5.1.0.md');
+      for (final t in ['5.1.0+28', 'voirStockTheorique', 'voirDejaCompte', 'cumulQuantite', 'creerInventaire',
+        'P_INVENTAIRE_VOIR_STOCK_THEORIQUE', 'P_INVENTAIRE_VOIR_DEJA_COMPTE', 'KEY_INVENTAIRE_CUMUL_QUANTITE',
+        'Défini sur le serveur. Un changement de droits demande une reconnexion.', 'quantiteInitiale', 'quantiteSaisie',
+        'Remplacer', 'ancien serveur', 'PDF', 'CSV']) {
+        expect(n, contains(t), reason: t);
+      }
+      expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.1.0+28'));
     });
   });
 }
