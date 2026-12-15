@@ -53,18 +53,18 @@ Prestige Mobile, la transmission est mise en œuvre ici : c'est dans Prestige In
   serveur, qui ne le journalise pas). Il est gardé dans les préférences de l'appareil seulement tant qu'il attend
   d'être envoyé.
 
-### Route de lecture des lignes : demande 85
+### Route de lecture des lignes : demande 83
 
 La transmission dit que le champ part avec `GET v1/inventaire/detail` (route de l'écran web). L'application lit les
 lignes par les routes `ws/inventaires/details*` (`details`, `detailsAll`, `detailsUntouchedRayon`,
 `detailsTouchedRayon`, `detailsAllUntouched`, `detailsAllTouched`, `detailsAllEcarts`), qui rendent
 `DetailInventaireDTO` : **sans le commentaire** (vérifié sur `integration/recette-2026-10-29` `be0de489` et sur
-`PRES-/demande82-cumul-inventaire` `6bef70f3`). D'où la **demande 85** (`docs/DEMANDE_SERVEUR_COMPTAGE.md` § 5) :
+`PRES-/demande82-cumul-inventaire` `6bef70f3`). D'où la **demande 83** (`docs/DEMANDE_SERVEUR_COMPTAGE.md` § 5) :
 `str_COMMENTAIRE` dans ces sept routes, lu dans la même requête.
 
 En attendant (solution tolérante) :
 - le champ est lu sous `str_COMMENTAIRE`, `commentaire` ou `strCOMMENTAIRE` dès qu'une route le donne : rien à
-  republier quand la demande 85 sera livrée ;
+  republier quand la demande 83 sera livrée ;
 - sans le champ, l'icône apparaît pour toutes les lignes de l'inventaire après le filtre « Commentées » (sa réponse
   dit aussi quelles lignes n'ont pas de commentaire), ou sur une ligne commentée depuis l'appareil ;
 - aucune requête de plus à l'ouverture d'un inventaire ou d'un rayon (règle de la transmission).
@@ -106,5 +106,5 @@ Adaptations :
   ajouter, réponse perdue (8, jamais 11), `MODE_INVALIDE` → total, serveur sans 82 inchangé, Collecte (pas d'ajouts
   mêlés).
 - Faux serveur (`test/helpers/faux_prestige_http.dart`) : `ligne/commentaire` (normalisation du serveur, 404, 409),
-  `inventaire/detail` (`COMMENTE`, pagination), champ dans les lignes (demande 85), mode « ajouter » avec clés,
+  `inventaire/detail` (`COMMENTE`, pagination), champ dans les lignes (demande 83), mode « ajouter » avec clés,
   `capacites`, `user/droits`.

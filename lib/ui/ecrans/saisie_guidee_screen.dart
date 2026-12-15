@@ -245,7 +245,7 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
   }
 
   /// 5.3.0 — « Commentées » : UNE requête, à la demande (`str_TYPE=COMMENTE`) ; elle donne aussi le commentaire de
-  /// toutes les lignes (icône « note » visible même si les routes de lecture ne le portent pas encore, demande 85).
+  /// toutes les lignes (icône « note » visible même si les routes de lecture ne le portent pas encore, demande 83).
   Future<void> _filtrerCommentees() async {
     final provider = entry;
     try {

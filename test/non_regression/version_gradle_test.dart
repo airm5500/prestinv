@@ -162,14 +162,14 @@ void main() {
       expect(_lire('docs/DEMANDE_SERVEUR_COMPTAGE.md'), contains('Demande 82'));
     });
 
-    test('note de version 5.3.0 (commentaire par ligne d\'inventaire, demande 82 livrée, demande 85)', () {
+    test('note de version 5.3.0 (commentaire par ligne d\'inventaire, demande 82 livrée, demande 83)', () {
       final n = _lire('docs/NOTE_VERSION_5.3.0.md');
       for (final t in ['5.3.0+31', 'str_COMMENTAIRE', 'ligne/commentaire', 'COMMENTE', '255', '409', '404', 'Collecte',
-        'demande 85', 'demande 82', 'cumulServeur', 'MODE_INVALIDE', 'journal']) {
+        'demande 83', 'demande 82', 'cumulServeur', 'MODE_INVALIDE', 'journal']) {
         expect(n, contains(t), reason: t);
       }
       expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.3.0+31'));
-      expect(_lire('docs/DEMANDE_SERVEUR_COMPTAGE.md'), contains('Demande 85'));
+      expect(_lire('docs/DEMANDE_SERVEUR_COMPTAGE.md'), contains('Demande 83'));
       expect(File('docs/serveur/TRANSMISSION_MOBILE_2026-12-15_commentaire-ligne-inventaire.md').existsSync(), isTrue);
     });
   });

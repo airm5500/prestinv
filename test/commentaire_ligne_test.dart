@@ -29,7 +29,7 @@ import 'helpers/nouvelle_interface.dart';
 final _inv = Inventory(id: 'INV1', libelle: 'Inventaire fictif');
 
 /// Serveur fictif : commentaire de ligne présent (V8.5.9) ; [dansLignes] : champ aussi dans les routes
-/// ws/inventaires/details* (demande 85).
+/// ws/inventaires/details* (demande 83).
 FauxPrestige serveurCommentaires({bool commentaires = true, bool dansLignes = true}) => serveurRealiste()
   ..commentaires = commentaires
   ..commentaireDansLignes = dansLignes;
@@ -388,7 +388,7 @@ void main() {
 
     testWidgets('filtre « Commentées » (str_TYPE=COMMENTE) : une requête à la demande, lignes commentées seules, icônes visibles',
         (tester) async {
-      // Serveur V8.5.9 sans la demande 85 : le champ n'est pas dans les lignes lues par l'application.
+      // Serveur V8.5.9 sans la demande 83 : le champ n'est pas dans les lignes lues par l'application.
       final s = serveurCommentaires(dansLignes: false);
       final ps = s.produits.where((p) => p.rayon == 'S2B2').toList();
       ps[1].commentaire = 'lot périmé en réserve';

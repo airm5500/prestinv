@@ -109,7 +109,7 @@ class FauxPrestige {
   /// (`str_COMMENTAIRE` de chaque ligne, filtre `str_TYPE=COMMENTE`). Faux : routes absentes (404 HTML).
   bool commentaires = false;
 
-  /// Demande 85 : `str_COMMENTAIRE` aussi dans les lignes des routes `ws/inventaires/details*`.
+  /// Demande 83 : `str_COMMENTAIRE` aussi dans les lignes des routes `ws/inventaires/details*`.
   bool commentaireDansLignes = false;
 
   /// Inventaire clôturé : `ligne/commentaire` répond 409.

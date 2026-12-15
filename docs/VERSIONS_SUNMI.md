@@ -15,7 +15,7 @@ minimum_sunmi: 4.8.5+4
 Version en préparation (pas encore publiée) : **5.3.0+31** (`pubspec.yaml`) : commentaire par ligne d'inventaire
 (icône « note » sur les lignes et sur la fiche du produit scanné, feuille du bas « n / 255 », filtre « Commentées »,
 même file que les quantités, lecture seule sur un inventaire clôturé ; serveur V8.5.9) ; « Ajouter » fait par le
-serveur quand il l'annonce (demande 82 A, repli sur le total) ; demande serveur 85 (voir `docs/NOTE_VERSION_5.3.0.md`).
+serveur quand il l'annonce (demande 82 A, repli sur le total) ; demande serveur 83 (voir `docs/NOTE_VERSION_5.3.0.md`).
 
 Avant : **5.2.0+30** : inventaire de 6 800 produits
 ouvert plus vite (état des emplacements sur une ligne, avancement en 2 requêtes sur un serveur à jour, grandes listes

@@ -5,7 +5,7 @@
 // Pendant le comptage, l'agent note sur une ligne ce qui reste à faire (« lot périmé en réserve »…). Le serveur
 // (V8.5.9, `t_inventaire_famille.str_COMMENTAIRE`, 255 caractères) :
 //  - lecture : `str_COMMENTAIRE` de chaque ligne (route `GET v1/inventaire/detail` ; les routes
-//    `ws/inventaires/details*` lues par l'application ne l'ont pas encore : demande 85) ;
+//    `ws/inventaires/details*` lues par l'application ne l'ont pas encore : demande 83) ;
 //  - écriture : `POST v1/inventaire/ligne/commentaire` {lg_INVENTAIRE_FAMILLE_ID, str_COMMENTAIRE} → 200
 //    {success:true, str_COMMENTAIRE:<texte ENREGISTRÉ>} ; vide = retiré ; 404 ligne inconnue ; 409 inventaire
 //    clôturé ; 401 session.

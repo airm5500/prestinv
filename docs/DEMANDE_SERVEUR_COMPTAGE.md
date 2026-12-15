@@ -762,7 +762,7 @@ annonce la demande 82 (aucune requête de plus sinon). Restent en 5.2.0 : « Ajo
 comptée (compte sans `P_INVENTAIRE_VOIR_DEJA_COMPTE`) — « Remplacer » seul, le total ne pouvant pas être affiché ;
 versement de la collecte (route `versement`, déjà additionnée par le serveur).
 
-### Demande 85 — commentaire de ligne dans les routes de lecture de l'application (Prestige Inventaire V3 5.3.0)
+### Demande 83 — commentaire de ligne dans les routes de lecture de l'application (Prestige Inventaire V3 5.3.0)
 
 *Émetteur : application **Prestige Inventaire V3** (`prestinv`, branche `claude/refonte`, version 5.3.0+31). Date :
 15/12/2026. En réponse à la transmission du serveur « commentaire par ligne d'inventaire » du 15/12
