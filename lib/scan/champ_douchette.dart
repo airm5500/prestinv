@@ -7,6 +7,10 @@
 //   validation (Entrée) ou, sans suffixe, dès que le texte ne bouge plus.
 // L'icône clavier affiche le clavier pour chercher un produit par son nom (le champ redevient alors un
 // champ de recherche ordinaire).
+// 5.2.0 (retour du pharmacien : « quand on clique dans la zone recherche, le clavier ne sort pas pour saisir des
+// lettres ») : TOUCHER le champ fait de même que l'icône clavier — clavier texte affiché, recherche par nom. La
+// douchette ne touche jamais l'écran : la lecture d'un code (touches ou remplissage direct) est inchangée, et le
+// pavé numérique de la quantité garde son propre champ.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -146,6 +150,10 @@ class ChampDouchetteState extends State<ChampDouchette> {
       inputFormatters: [const _GsVisible(), LengthLimitingTextInputFormatter(CodeScan.maxLongueur)],
       onSubmitted: _soumettre,
       onChanged: _change,
+      // 5.2.0 : un toucher dans le champ = recherche au clavier (avant : rien, le champ restait sans clavier).
+      onTap: () {
+        if (!_clavier) basculerClavier(true);
+      },
       decoration: InputDecoration(
         labelText: widget.label,
         hintText: widget.hint,

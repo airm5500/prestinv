@@ -165,13 +165,33 @@ class EntryProvider with ChangeNotifier {
     return _locallyTouchedProductIds.contains(productId);
   }
 
+  /// Quantité déjà comptée du produit [cip] (cumul de la saisie guidée), sans requête ; null : pas compté
+  /// (ou quantité non communiquée, voir [dejaCompteMasqueLocal]).
+  ///
+  /// 5.2.0 (retour du pharmacien : « le cumul n'est pas cumulé ») : une saisie faite sur CET appareil compte, qu'elle
+  /// soit encore en attente OU déjà envoyée et confirmée par le serveur. Avant, une saisie confirmée (mode Direct,
+  /// réglage par défaut) n'était plus vue comme « déjà comptée » tant que le rayon n'était pas relu : la saisie
+  /// suivante du même produit la REMPLAÇAIT sans question, même cumul actif.
   Future<int?> checkExistingQuantityLocal(String cip) async {
-    try {
-      final product = _allProducts.firstWhere((p) => p.produitCip == cip);
-      if (product.dtUpdated != null || (!product.isSynced && (product.quantiteSaisie ?? -1) >= 0)) {
-        return product.quantiteSaisie; // null : compté, quantité non communiquée (voir dejaCompteMasqueLocal)
+    Product? product;
+    for (final p in _allProducts) {
+      if (p.produitCip == cip) {
+        product = p;
+        break;
       }
-    } catch (e) {}
+    }
+    if (product == null) return null;
+    final inv = _inventoryId;
+    final s = inv == null ? null : _queue?.ligne(inv, product.id);
+    // Saisie de l'appareil pas encore confirmée : elle est plus récente que tout ce que le serveur a donné.
+    if (s != null && s.enAttente) return s.quantite;
+    // Saisie faite depuis l'ouverture du rayon (confirmée ou non) : sa quantité est celle du produit affiché
+    // (le serveur l'a reçue ; il donnera la même à la prochaine lecture du rayon).
+    if (product.dtUpdated != null ||
+        _locallyTouchedProductIds.contains(product.id) ||
+        (!product.isSynced && (product.quantiteSaisie ?? -1) >= 0)) {
+      return product.quantiteSaisie; // null : compté, quantité non communiquée (voir dejaCompteMasqueLocal)
+    }
     return null;
   }
 

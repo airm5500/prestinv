@@ -15,7 +15,24 @@ class DroitsInventaire {
   static DroitsInventaire? depuis(Object? droits) {
     if (droits is! Map || droits['voirStockTheorique'] is! bool) return null;
     bool? b(String cle) => droits[cle] is bool ? droits[cle] as bool : null;
-    return DroitsInventaire(voirStockTheorique: droits['voirStockTheorique'] as bool, voirDejaCompte: b('voirDejaCompte'), cumulQuantite: b('cumulQuantite'));
+    return DroitsInventaire(
+        voirStockTheorique: droits['voirStockTheorique'] as bool, voirDejaCompte: b('voirDejaCompte'), cumulQuantite: valeurParametre(droits['cumulQuantite']));
+  }
+
+  /// 5.2.0 — `cumulQuantite` est un PARAMÈTRE de l'officine (t_parameters, KEY_INVENTAIRE_CUMUL_QUANTITE), pas un
+  /// privilège : le serveur du 30/11 l'envoie en booléen, mais une valeur brute du paramètre est lue aussi — vrai :
+  /// `true`, 1, « 1 », « true », « vrai », « O », « oui », « Y », « yes » ; faux : `false`, 0, « 0 », « false », « faux »,
+  /// « N », « non », « no » (casse et espaces ignorés). Autre valeur (absente, null, illisible) : null → réglage de
+  /// l'appareil, comme avant.
+  static bool? valeurParametre(Object? v) {
+    if (v is bool) return v;
+    if (v is num) return v == 1 ? true : (v == 0 ? false : null);
+    if (v is String) {
+      final t = v.trim().toLowerCase();
+      if (const {'1', 'true', 'vrai', 'o', 'oui', 'y', 'yes'}.contains(t)) return true;
+      if (const {'0', 'false', 'faux', 'n', 'non', 'no'}.contains(t)) return false;
+    }
+    return null;
   }
 }
 

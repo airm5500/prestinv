@@ -283,6 +283,9 @@ class _NvAccueilScreenState extends State<NvAccueilScreen> {
   }
 
   Future<void> _ouvrir(Inventory inv) => _apres(() {
+        // 5.2.0 : les calculs d'avancement de la liste (téléchargements) s'arrêtent dès qu'un inventaire est
+        // ouvert — ils ne ralentissent plus son ouverture ; ceux qui restent sont relancés au retour (_rafraichir).
+        _calculs.arreter();
         setState(() => _courantId = inv.id);
         return NvAller.inventaire(context, inv);
       });

@@ -646,3 +646,96 @@ comptées » du reste du rayon). Aucune autre évolution d'écran.
 Contact côté application : session « prestinv » (dépôt `prestinv`, branche `claude/refonte`). Pour toute
 question sur un format, l'application s'adapte au contrat que vous fixerez, tant qu'il reste
 rétrocompatible.
+
+---
+
+## 5. Demandes suivantes
+
+### Demande 82 — cumul de quantité de l'inventaire fait par le serveur (Prestige Inventaire V3 5.2.0)
+
+*Émetteur : application **Prestige Inventaire V3** (`prestinv`, branche `claude/refonte`, version 5.2.0+30). Date :
+15/12/2026. Serveur lu (lecture seule) : dépôt `prestige`, branche `synchros` (2db306f, 05/12) — même code sur
+`integ`, `plan0312`, `p0312` ; absent de `plan29`, `plan30`, `plan/24112026`.*
+
+Toutes les évolutions demandées sont des **ajouts** rétrocompatibles : les terminaux actuels (5.1.x, 5.2.0) continuent
+de fonctionner sans changement.
+
+#### Constat (lu dans le code du serveur)
+
+- Paramètre `KEY_INVENTAIRE_CUMUL_QUANTITE` (`t_parameters`, migration `V7.6.50__demande75_controle_bl_inventaire.sql`,
+  « 0 » par défaut). `ReceptionMobileService.cumulQuantiteInventaire()` : vrai **seulement** si la valeur vaut
+  exactement « 1 » (`"1".equals(parametre(...))`) ; « OUI », « O », « true », « Oui » saisis par l'officine sont lus
+  **faux**.
+- La valeur n'est envoyée qu'à la connexion : `droits.cumulQuantite` de `POST /api/v1/user/auth`
+  (`AccountResource.droitsInventaire`). `GET /api/v1/user/droits` ne la donne pas : un changement du paramètre n'est
+  vu par un terminal qu'après une reconnexion.
+- L'écriture d'une quantité REMPLACE toujours : `PUT /api/v1/ws/inventaires/details`
+  (`InventaireServiceImpl.updateDetailQuantity` : `setIntNUMBER(quantite)`) et `POST /api/v1/inventaire/ligne/quantite`.
+  Le cumul est donc calculé par le terminal (« déjà compté + saisie », puis envoi du total). Seul le versement en lot
+  (`POST /api/v1/inventaire/{id}/versement`, mode `ajouter`, clé anti-doublon) additionne côté serveur
+  (`int_NUMBER = CASE WHEN dt_UPDATED IS NULL THEN ?1 ELSE int_NUMBER + ?1 END`), mais il est indexé par code produit,
+  pas par ligne d'inventaire, et sert à la collecte.
+
+#### Pourquoi (retour du pharmacien du 15/12 : « cumul quantité : est-il cumulé ? pas même quand on active le paramètre sur le serveur ? »)
+
+1. **Deux terminaux sur le même produit** : chacun lit « déjà compté = 5 », ajoute sa saisie (3 et 4) et envoie son
+   total (8 puis 9) : le second remplace le premier, 3 boîtes sont perdues. Un calcul par le terminal ne peut pas
+   l'empêcher.
+2. **Compte sans P_INVENTAIRE_VOIR_DEJA_COMPTE** : la quantité déjà comptée n'est pas communiquée
+   (`quantiteSaisie` absent) ; le terminal ne peut proposer que « Remplacer » (5.1.0), alors que le pharmacien a
+   activé le cumul.
+3. **Valeur du paramètre** : une officine qui écrit « OUI » ou « O » croit le cumul actif ; le serveur envoie
+   `cumulQuantite: false` et les terminaux remplacent.
+4. **Changement en cours de journée** : sans reconnexion, les terminaux gardent l'ancienne valeur.
+
+#### Demande (ajouts)
+
+**A. Addition faite par le serveur, par ligne, sans doublon (prioritaire).**
+`POST /api/v1/inventaire/ligne/quantite` accepte deux champs facultatifs :
+
+```json
+{"lg_INVENTAIRE_FAMILLE_ID": 1234, "int_NUMBER": 3, "mode": "ajouter", "cle": "c3f1…(identifiant unique de la saisie, 16 à 64 caractères)"}
+```
+
+- `mode` absent ou `"remplacer"` : comportement actuel, inchangé (la quantité remplace).
+- `mode = "ajouter"` : dans UNE transaction, `int_NUMBER = CASE WHEN dt_UPDATED IS NULL THEN ?quantite ELSE
+  int_NUMBER + ?quantite END`, `dt_UPDATED = NOW()`, auteur de la session (même règle que le versement en lot) ;
+  verrou de ligne (`SELECT … FOR UPDATE` ou `UPDATE` atomique) pour que deux terminaux simultanés s'additionnent.
+- `cle` (obligatoire avec `ajouter`) : une clé déjà reçue pour cette ligne **ne réadditionne pas** et renvoie la même
+  réponse (le terminal renvoie une saisie dont la réponse s'est perdue — Wi-Fi coupé). Conservation des clés au moins
+  7 jours (table du type `t_inventaire_versement`).
+- Réponse : `{"success": 1, "id": 1234, "quantite": <quantité finale>, "ajoute": 3, "dejaTraite": false|true}`. Mêmes
+  refus qu'aujourd'hui (404 ligne inconnue, 409 inventaire clôturé, 401 session, 423 horloge) ; `mode` inconnu →
+  400 `MODE_INVALIDE`.
+- Fonctionne aussi pour un compte sans P_INVENTAIRE_VOIR_DEJA_COMPTE : la quantité finale lui est rendue ou non
+  selon ce droit (`quantite` absent sans le droit, comme les lignes d'inventaire).
+
+**B. Lecture tolérante du paramètre.** `cumulQuantiteInventaire()` vrai pour « 1 », « oui », « o », « true », « vrai »,
+« y », « yes » (casse et espaces ignorés), faux sinon ; ou une liste de choix (0 / 1) dans l'écran des paramètres.
+L'application 5.2.0 lit déjà ces valeurs si le serveur les envoie brutes.
+
+**C. Paramètre relisible sans reconnexion.** Ajouter l'objet `droitsInventaire` (même forme que `droits` de la
+connexion : `creerInventaire`, `voirStockTheorique`, `voirDejaCompte`, `cumulQuantite`) à la réponse de
+`GET /api/v1/user/droits` (lecture seule, session exigée). Le terminal la relira à l'ouverture d'un inventaire.
+
+**D. (Optionnel, performance — « chargement lent d'un inventaire de 6 800 produits ».)** Compression gzip des réponses
+JSON de `/api/v1/ws/inventaires/*` (réglage `compression` du listener HTTP de Payara, ou filtre) : une liste de
+6 800 lignes fait ≈ 1,8 Mo (≈ 150 Ko compressée) ; les terminaux envoient déjà `Accept-Encoding: gzip`. Pour une
+lecture par pages fiable, un ordre total (`ORDER BY strNAME, lgINVENTAIREFAMILLEID`) sur les routes `details*`.
+
+#### Impact dans l'application (après la mise en service)
+
+- Serveur annonçant A (par exemple `capacites.cumulServeur: true` dans la réponse de connexion, ou découverte : un 400
+  `MODE_INVALIDE` → ancien comportement) : « Ajouter » envoie `mode: ajouter` + `cle` (= identifiant de la saisie dans
+  la file de l'appareil) au lieu du total ; « Ajouter » devient possible sans voir la quantité déjà comptée.
+- Serveur sans A : comportement 5.2.0 (total calculé par le terminal ; saisie déjà envoyée reconnue comme « déjà
+  comptée »).
+
+#### Tests serveur à prévoir
+
+- `ajouter` sur ligne jamais comptée → quantité = saisie ; sur ligne comptée 5 → 8 avec 3.
+- Deux appels simultanés (3 et 4) sur une ligne à 5 → 12.
+- Même `cle` renvoyée → 8 (pas 11), `dejaTraite: true`.
+- `mode` absent → remplace (non-régression des terminaux actuels).
+- Paramètre « 1 », « OUI », « o », « true » → `cumulQuantite: true` ; « 0 », « non », vide → `false`.
+- `GET user/droits` → `droitsInventaire.cumulQuantite` suit le paramètre sans reconnexion.

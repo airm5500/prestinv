@@ -81,6 +81,10 @@ class FauxPrestige {
   final List<(int, int)> puts = [];
   final List<String> appels = [];
 
+  /// 5.2.0 — volume des listes de lignes renvoyées (routes details*) : lignes et octets (tests de performance).
+  int lignesEnvoyees = 0;
+  int octetsEnvoyes = 0;
+
   /// Quantités reçues par POST /inventaire/ligne/quantite (route qui enregistre l'auteur).
   final List<(int, int)> postsQuantite = [];
 
@@ -208,8 +212,16 @@ class FauxPrestige {
         }
           // 5.1.0 : champ masqué par le serveur = ABSENT de la ligne.
           ..removeWhere((k, _) => (k == 'quantiteInitiale' && voirStockTheorique == false) || (k == 'quantiteSaisie' && voirDejaCompte == false));
-    http.Response liste(Iterable<FauxProduit> ps) =>
-        http.Response.bytes(utf8.encode(json.encode(ps.map(ligneJson).toList())), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+    // 5.2.0 : pagination des routes details* comme le serveur (InventaireServiceImpl : `page` = première ligne,
+    // `maxResult` = nombre de lignes, appliqués seulement si les deux sont donnés).
+    final page = int.tryParse(q['page'] ?? ''), maxResult = int.tryParse(q['maxResult'] ?? '');
+    http.Response liste(Iterable<FauxProduit> ps) {
+      final retenues = page != null && maxResult != null ? ps.skip(page).take(maxResult) : ps;
+      final corps = utf8.encode(json.encode(retenues.map(ligneJson).toList()));
+      lignesEnvoyees += retenues.length;
+      octetsEnvoyes += corps.length;
+      return http.Response.bytes(corps, 200, headers: {'content-type': 'application/json; charset=utf-8'});
+    }
 
     if (req.method == 'POST' && fin == 'quantite') {
       if (sansRouteLigneQuantite) return http.Response('', 404);

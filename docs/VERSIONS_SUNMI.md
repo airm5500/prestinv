@@ -12,7 +12,13 @@ minimum_sunmi: 4.8.5+4
 |---|---|---|---|
 | 4.8.5 | 4 | à compléter | dernière version publiée connue |
 
-Version en préparation (pas encore publiée) : **5.1.1+29** (`pubspec.yaml`) : versement de la collecte en
+Version en préparation (pas encore publiée) : **5.2.0+30** (`pubspec.yaml`) : inventaire de 6 800 produits
+ouvert plus vite (état des emplacements sur une ligne, avancement en 2 requêtes sur un serveur à jour, grandes listes
+décodées hors de l'écran) ; cumul de quantité : une saisie déjà envoyée (mode Direct) n'est plus remplacée sans
+question ; un toucher dans la zone de recherche de la saisie affiche le clavier texte (voir
+`docs/NOTE_VERSION_5.2.0.md`).
+
+Avant : **5.1.1+29** : versement de la collecte en
 « Ajouter » avec un compte qui ne voit pas la quantité déjà comptée : ces lignes ne sont jamais envoyées (elles
 restent à verser, bascule « Reprendre en « Remplacer » » possible) ; quantité connue : inchangé (voir
 `docs/NOTE_VERSION_5.1.1.md`).

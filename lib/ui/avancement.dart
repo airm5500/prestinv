@@ -200,6 +200,26 @@ class AvancementCalcul extends ChangeNotifier {
     }
 
     try {
+      // 5.2.0 : serveur à jour → état de tous les emplacements (1 requête) + lignes comptées de l'inventaire
+      // (1 requête). Ancien serveur, ou route absente : le calcul emplacement par emplacement, comme avant.
+      final rapide = await _actualiserServeurAJour(api, inventaireId, horloge, annule);
+      if (rapide != null) {
+        if (rapide == FinAvancement.termine) {
+          _enCours = false;
+          _inventaireId = null;
+          notifyListeners();
+        }
+        return rapide;
+      }
+    } on ApiLoadException catch (e) {
+      if (annule()) return FinAvancement.annule;
+      return echec(e);
+    } catch (e) {
+      if (annule()) return FinAvancement.annule;
+      return echec(e);
+    }
+
+    try {
       final rayons = await api.fetchRayons(inventaireId);
       if (annule()) return FinAvancement.annule;
       _rayons = rayons.length;
@@ -262,6 +282,48 @@ class AvancementCalcul extends ChangeNotifier {
       if (annule()) return FinAvancement.annule;
       return echec(e);
     }
+  }
+
+  /// 5.2.0 — avancement d'un serveur à jour (demande 30) : `rayons/etat` donne l'état et le nombre de lignes de
+  /// chaque emplacement ; `detailsAllTouched` les lignes comptées (identifiants pour les saisies faites depuis sur
+  /// l'appareil, écarts). Même résultat que le calcul emplacement par emplacement, en 2 requêtes au lieu de
+  /// 1 + 2 × emplacements, sans télécharger les lignes restant à compter (6 800 lignes ≈ 1,8 Mo avant).
+  /// null : serveur ancien ou route absente → l'appelant fait l'ancien calcul. Lève [ApiLoadException].
+  Future<FinAvancement?> _actualiserServeurAJour(
+      ApiService api, String inventaireId, DateTime Function()? horloge, bool Function() annule) async {
+    final etat = await api.etatRayons(inventaireId);
+    if (annule()) return FinAvancement.annule;
+    if (etat == null) return null;
+    final aCompter = [for (final e in etat) if (e.totalProduits > 0) e];
+    _rayons = aCompter.length;
+    _rayon = aCompter.length;
+    notifyListeners();
+    final touches = aCompter.any((e) => e.comptes > 0) ? await api.lignesCompteesInventaire(inventaireId) : const <Map<String, dynamic>>[];
+    if (annule()) return FinAvancement.annule;
+    final comptes = <int>{};
+    var ecarts = 0;
+    var ecartsConnus = true; // 5.1.0 : quantité non communiquée par le serveur → nombre d'écarts inconnu
+    for (final l in touches) {
+      final id = l['id'];
+      if (id is num) comptes.add(id.toInt());
+      final q = l['quantiteSaisie'], t = l['quantiteInitiale'];
+      if (q is num && t is num) {
+        if (q != t) ecarts++;
+      } else if (!l.containsKey('quantiteSaisie') || !l.containsKey('quantiteInitiale')) {
+        ecartsConnus = false;
+      }
+    }
+    await _garder(AvancementRayons(
+      inventaireId: inventaireId,
+      calculeA: (horloge ?? DateTime.now)(),
+      statuts: {for (final e in aCompter) e.rayon.id: e.statut},
+      total: aCompter.length,
+      totalProduits: aCompter.fold<int>(0, (n, e) => n + e.totalProduits),
+      comptes: comptes,
+      ecarts: ecartsConnus ? ecarts : null,
+    ));
+    if (annule()) return FinAvancement.annule;
+    return FinAvancement.termine;
   }
 
   /// Motif lisible d'un échec (même texte que les écrans de chargement).

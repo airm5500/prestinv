@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:async';
+import 'dart:isolate';
 import 'package:http/http.dart' as http;
 import 'package:prestinv/models/inventory.dart';
 import 'package:prestinv/models/product.dart';
@@ -10,6 +11,9 @@ import 'package:prestinv/models/rayon.dart';
 import 'package:prestinv/models/license.dart';
 import 'package:prestinv/saisie/saisie_serveur.dart';
 import 'package:prestinv/utils/journal.dart';
+
+/// Issue du décodage d'une liste reçue (5.2.0 : faite dans un isolate pour les grandes réponses).
+enum _Decodage { ok, illisible, pasUneListe, donneesIllisibles }
 
 /// Nature d'un échec de chargement (jamais confondu avec « liste vide »).
 enum TypeErreurChargement { reseau, session, refus, donnees }
@@ -507,17 +511,47 @@ class ApiService implements SaisieServeur {
     if (code != 200) throw ApiLoadException('Le serveur a refusé le chargement des $quoi (code $code).');
     // 5.0.3 : page HTML (portail captif, relais, autre service) : jamais une liste (vide ou non).
     _refuserPageHtml(response, quoi);
-    final dynamic data;
-    try {
-      data = json.decode(utf8.decode(response.bodyBytes));
-    } catch (_) {
-      throw ApiLoadException('Réponse illisible du serveur pour les $quoi.', TypeErreurChargement.donnees);
+    final bytes = response.bodyBytes;
+    final seuil = seuilDecodageHorsInterface;
+    // 5.2.0 : grande réponse (rayon de 6 800 produits ≈ 1,8 Mo) décodée HORS du fil de l'interface : l'écran reste
+    // fluide (avant : figé le temps du décodage sur les terminaux lents). Même résultat, mêmes messages d'erreur.
+    final (etat, liste) = seuil != null && bytes.length >= seuil
+        ? await _decoderHorsInterface(bytes, parse)
+        : _decoderListe(bytes, parse);
+    switch (etat) {
+      case _Decodage.illisible:
+        throw ApiLoadException('Réponse illisible du serveur pour les $quoi.', TypeErreurChargement.donnees);
+      case _Decodage.pasUneListe:
+        throw ApiLoadException('Réponse inattendue du serveur pour les $quoi.', TypeErreurChargement.donnees);
+      case _Decodage.donneesIllisibles:
+        throw ApiLoadException('Données des $quoi illisibles.', TypeErreurChargement.donnees);
+      case _Decodage.ok:
+        return liste!;
     }
-    if (data is! List) throw ApiLoadException('Réponse inattendue du serveur pour les $quoi.', TypeErreurChargement.donnees);
+  }
+
+  /// 5.2.0 — taille (octets) à partir de laquelle une liste reçue est décodée dans un isolate (hors du fil de
+  /// l'interface) ; null : toujours sur place. Les tests de widgets (temps simulé, où un isolate n'avance pas) le
+  /// mettent à null (test/flutter_test_config.dart) ; le décodage en isolate a son propre test.
+  static int? seuilDecodageHorsInterface = 256 * 1024;
+
+  /// Fonction statique : la tâche envoyée à l'isolate ne transporte que les octets et la fonction de lecture.
+  static Future<(_Decodage, List<T>?)> _decoderHorsInterface<T>(List<int> bytes, T Function(Map<String, dynamic>) parse) =>
+      Isolate.run(() => _decoderListe(bytes, parse));
+
+  /// Décodage JSON + lecture de chaque élément (sans état : exécutable dans un isolate).
+  static (_Decodage, List<T>?) _decoderListe<T>(List<int> bytes, T Function(Map<String, dynamic>) parse) {
+    final Object? data;
     try {
-      return [for (final item in data) parse(Map<String, dynamic>.from(item as Map))];
-    } catch (e) {
-      throw ApiLoadException('Données des $quoi illisibles.', TypeErreurChargement.donnees);
+      data = json.decode(utf8.decode(bytes));
+    } catch (_) {
+      return (_Decodage.illisible, null);
+    }
+    if (data is! List) return (_Decodage.pasUneListe, null);
+    try {
+      return (_Decodage.ok, [for (final item in data) parse(Map<String, dynamic>.from(item as Map))]);
+    } catch (_) {
+      return (_Decodage.donneesIllisibles, null);
     }
   }
 
@@ -1010,16 +1044,31 @@ class ApiService implements SaisieServeur {
 
   /// Même requête que [hasTouchedProductsInRayon], mais l'échec est levé ([ApiLoadException] : réseau,
   /// session expirée, refus…) pour que l'appelant puisse en donner le motif exact.
+  /// 5.2.0 : UNE ligne demandée (`page=0&maxResult=1`, pagination des routes details* du serveur) : la question est
+  /// « vide ou non ? » — avant, toute la liste de l'emplacement était téléchargée (6 800 lignes ≈ 1,8 Mo pour un
+  /// inventaire d'un seul emplacement) à l'ouverture du choix de l'emplacement. Un serveur qui ignorerait ces
+  /// paramètres renvoie la liste entière : même réponse à la question.
   Future<bool> rayonAProduitsComptes(String inventoryId, String rayonId) async =>
-      (await _loadList('produits comptés', _uri('/detailsTouchedRayon', {'idInventaire': inventoryId, 'idRayon': rayonId}), (m) => m,
+      (await _loadList('produits comptés', _uri('/detailsTouchedRayon', {'idInventaire': inventoryId, 'idRayon': rayonId, ..._uneLigne}),
+              (m) => m,
               delai: const Duration(seconds: 8)))
           .isNotEmpty;
+
+  /// Pagination des routes `ws/inventaires/details*` (InventaireServiceImpl : `setFirstResult(page)`,
+  /// `setMaxResults(maxResult)`, appliqués seulement si les deux sont donnés) : la première ligne seule.
+  static const Map<String, String> _uneLigne = {'page': '0', 'maxResult': '1'};
 
   /// Lignes déjà comptées d'un emplacement (id, quantités), même requête que [rayonAProduitsComptes] ;
   /// l'échec est levé ([ApiLoadException]). Sert au calcul de l'avancement en produits.
   Future<List<Map<String, dynamic>>> lignesCompteesRayon(String inventoryId, String rayonId) =>
       _loadList('produits comptés', _uri('/detailsTouchedRayon', {'idInventaire': inventoryId, 'idRayon': rayonId}), (m) => m,
           delai: const Duration(seconds: 8));
+
+  /// 5.2.0 — lignes déjà comptées de TOUT l'inventaire (`GET …/detailsAllTouched`, lignes retenues et saisies : les
+  /// mêmes que les « comptes » de `rayons/etat`), échec levé. Avancement d'un serveur à jour : avec `rayons/etat`,
+  /// 2 requêtes au lieu de 1 + 2 par emplacement, et seules les lignes comptées sont téléchargées.
+  Future<List<Map<String, dynamic>>> lignesCompteesInventaire(String inventoryId) =>
+      _loadList('produits comptés', _uri('/detailsAllTouched', {'idInventaire': inventoryId}), (m) => m);
 
   /// Lignes restant à compter d'un emplacement, même requête que [rayonAProduitsRestants] (échec levé).
   Future<List<Map<String, dynamic>>> lignesRestantesRayon(String inventoryId, String rayonId) =>
@@ -1036,8 +1085,10 @@ class ApiService implements SaisieServeur {
   }
 
   /// Même requête que [hasUntouchedProductsInRayon], échec levé ([ApiLoadException]).
+  /// 5.2.0 : une ligne demandée, comme [rayonAProduitsComptes].
   Future<bool> rayonAProduitsRestants(String inventoryId, String rayonId) async =>
-      (await _loadList('restants', _uri('/detailsUntouchedRayon', {'idInventaire': inventoryId, 'idRayon': rayonId}), (m) => m,
+      (await _loadList('restants', _uri('/detailsUntouchedRayon', {'idInventaire': inventoryId, 'idRayon': rayonId, ..._uneLigne}),
+              (m) => m,
               delai: const Duration(seconds: 8)))
           .isNotEmpty;
 

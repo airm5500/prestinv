@@ -51,12 +51,12 @@ void main() {
     test('l\'expression de Gradle appliquée au vrai pubspec.yaml donne la version attendue de l\'APK', () {
       final (nom, numero) = _versionApk(_expressionGradle(gradle), pubspec, {});
       expect('$nom+$numero', version);
-      expect('$nom+$numero', '5.1.1+29');
+      expect('$nom+$numero', '5.2.0+30');
     });
 
     test('local.properties périmé (4.10.0+36) : ignoré, la version vient de pubspec.yaml', () {
       final perime = {'flutter.versionName': '4.10.0', 'flutter.versionCode': '36'};
-      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.1.1', 29));
+      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.2.0', 30));
     });
 
     test('repli : pubspec.yaml absent ou sans « version: X.Y.Z+N » → valeurs de Flutter', () {
@@ -150,6 +150,16 @@ void main() {
         expect(n, contains(t), reason: t);
       }
       expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.1.1+29'));
+    });
+
+    test('note de version 5.2.0 (inventaire de 6 800 produits, cumul de quantité, clavier de la recherche)', () {
+      final n = _lire('docs/NOTE_VERSION_5.2.0.md');
+      for (final t in ['5.2.0+30', '6 800', 'maxResult', 'rayons/etat', 'detailsAllTouched', 'isolate',
+        'KEY_INVENTAIRE_CUMUL_QUANTITE', 'cumulQuantite', 'Direct', 'Ajouter', 'Remplacer', 'clavier', 'douchette', 'demande 82']) {
+        expect(n, contains(t), reason: t);
+      }
+      expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.2.0+30'));
+      expect(_lire('docs/DEMANDE_SERVEUR_COMPTAGE.md'), contains('Demande 82'));
     });
   });
 }

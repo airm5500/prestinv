@@ -10,10 +10,19 @@
 // InterfaceVersion.load().
 import 'dart:async';
 
+//
+// 5.2.0 : les grandes listes reçues du serveur sont décodées dans un isolate (ApiService.
+// seuilDecodageHorsInterface). Un isolate n'avance pas dans le temps simulé des tests de widgets : le
+// décodage se fait donc sur place dans les tests (même code, même résultat) ; le décodage en isolate est
+// vérifié à part (test/performance/inventaire_6800_test.dart, qui remet le seuil).
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prestinv/api/api_service.dart';
 import 'package:prestinv/interface_version.dart';
 
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
-  setUp(() => InterfaceVersion.useNew.value = false);
+  setUp(() {
+    InterfaceVersion.useNew.value = false;
+    ApiService.seuilDecodageHorsInterface = null;
+  });
   await testMain();
 }

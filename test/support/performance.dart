@@ -60,6 +60,10 @@ class Seuils {
   /// Ouverture d'un écran sur une longue liste (lecture du faux serveur, tri, première image), à froid.
   static const ouvertureListeMs = 1500;
 
+  /// 5.2.0 — inventaire de 6 800 produits : ouverture de la saisie sur un emplacement de 6 800 produits (lecture
+  /// du faux serveur, décodage, tri, fusion des saisies, première image), avancement calculé, décodage en isolate.
+  static const ouverture6800Ms = 3000;
+
   /// Accueil : 200 inventaires déroulés, avancement de chacun calculé (1 400 réponses du faux serveur lues).
   static const accueil200Ms = 6000;
 
