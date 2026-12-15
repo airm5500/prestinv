@@ -21,6 +21,7 @@ import 'package:prestinv/scan/code_scan.dart';
 import 'package:prestinv/scan/douchette.dart';
 import 'package:prestinv/scan/retour_scan.dart';
 import 'package:prestinv/ui/clavier.dart';
+import 'package:prestinv/ui/ecrans/commentaire_ligne.dart';
 import 'package:prestinv/ui/dialogues.dart';
 import 'package:prestinv/ui/etats.dart';
 import 'package:prestinv/ui/exports.dart';
@@ -184,7 +185,8 @@ class ContexteFeuille {
   final ValueChanged<String> recevoirCode;
 
   /// Enregistre la quantité (sur l'appareil, puis envoi selon le mode). Renvoie faux si impossible.
-  final Future<bool> Function(Product p, int quantite) enregistrer;
+  /// [ajout] (5.3.0, demande 82 A) : « Ajouter » choisi — quantité ajoutée (le serveur additionne s'il l'annonce).
+  final Future<bool> Function(Product p, int quantite, {int? ajout}) enregistrer;
 
   const ContexteFeuille({
     required this.inventoryId,
@@ -231,6 +233,7 @@ Future<void> ouvrirFeuilleQuantite(BuildContext context, ContexteFeuille c, Prod
     okEnCours = true;
     try {
       var total = saisie;
+      int? ajoutServeur;
       if (c.config.isCumulEnabled && correction == null) {
         final verif = await verifierDejaCompte(ctx, c.api, c.provider.queue, c.inventoryId, product);
         if (!verif.ok) return; // rien n'est enregistré, la feuille reste ouverte
@@ -247,6 +250,7 @@ Future<void> ouvrirFeuilleQuantite(BuildContext context, ContexteFeuille c, Prod
           if (choix == null) return;
           if (choix) {
             total = existant + saisie;
+            ajoutServeur = saisie;
             c.provider.addCumulLog(product, existant, saisie);
           }
         }
@@ -259,7 +263,7 @@ Future<void> ouvrirFeuilleQuantite(BuildContext context, ContexteFeuille c, Prod
       if (total > c.config.largeValueThreshold && ctx.mounted) {
         if (!await confirmerGrandeQuantite(ctx, total)) return;
       }
-      final ok = await c.enregistrer(product, total);
+      final ok = await c.enregistrer(product, total, ajout: ajoutServeur);
       if (!ok) {
         c.retour(TypeRetour.erreur);
         return;
@@ -314,6 +318,7 @@ Future<void> ouvrirFeuilleQuantite(BuildContext context, ContexteFeuille c, Prod
           objets: [qte, estProposee, erreur, catcher, catcherFocus],
           child: _FeuilleQuantite(
             product: product,
+            inventoryId: c.inventoryId,
             config: c.config,
             dejaCompte: dejaCompte,
             dejaCompteMasque: dejaCompteMasque && dejaCompte == null,
@@ -345,6 +350,9 @@ Future<void> ouvrirFeuilleQuantite(BuildContext context, ContexteFeuille c, Prod
 
 class _FeuilleQuantite extends StatelessWidget {
   final Product product;
+
+  /// Inventaire de la ligne (5.3.0 : bouton « note »).
+  final String? inventoryId;
   final AppConfig config;
   final int? dejaCompte;
   final bool dejaCompteMasque;
@@ -358,6 +366,7 @@ class _FeuilleQuantite extends StatelessWidget {
 
   const _FeuilleQuantite({
     required this.product,
+    this.inventoryId,
     required this.config,
     required this.dejaCompte,
     this.dejaCompteMasque = false,
@@ -385,11 +394,18 @@ class _FeuilleQuantite extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text(product.produitName,
-                  key: const ValueKey('nv-feuille-produit'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: nv.encre)),
+              // 5.3.0 : icône « note » à droite du nom, hors du pavé (noter sans revenir à la liste).
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  child: Text(product.produitName,
+                      key: const ValueKey('nv-feuille-produit'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: nv.encre)),
+                ),
+                if (inventoryId != null) BoutonCommentaire(inventoryId: inventoryId!, product: product),
+              ]),
+              if (inventoryId != null) ApercuCommentaire(inventoryId: inventoryId!, product: product),
               Text(
                 [
                   'CIP ${product.produitCip}',

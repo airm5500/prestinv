@@ -17,6 +17,7 @@ import 'package:prestinv/models/product.dart';
 import 'package:prestinv/providers/auth_provider.dart';
 import 'package:prestinv/saisie/saisie_queue.dart';
 import 'package:prestinv/ui/dialogues.dart';
+import 'package:prestinv/ui/ecrans/commentaire_ligne.dart';
 import 'package:prestinv/ui/etats.dart';
 import 'package:prestinv/ui/exports.dart';
 import 'package:prestinv/ui/presentation_style.dart';
@@ -167,6 +168,8 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
     // 5.1.0 : colonnes dont la quantité n'est pas communiquée par le serveur : retirées.
     final col = ColonnesQuantites.pour(tous ?? const <Product>[]);
     final theoCol = (tous ?? const <Product>[]).every((p) => p.stockTheoriqueConnu);
+    // 5.3.0 : colonne « Note » (tablette) seulement si le serveur donne le commentaire des lignes.
+    final noteCol = q != null && (tous ?? const <Product>[]).any((p) => q!.commentaires.disponible(widget.inventoryId, p));
     Widget corps;
     if (_erreur != null) {
       corps = NvErreur(_erreur!, onRetry: _charger);
@@ -195,6 +198,7 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
                   if (col.compte) const DataColumn(label: Text('Compté'), numeric: true),
                   if (theoCol) const DataColumn(label: Text('Théo.'), numeric: true),
                   if (col.ecart) const DataColumn(label: Text('Valeur écart'), numeric: true),
+                  if (noteCol) const DataColumn(label: Text('Note')),
                 ],
                 rows: [
                   for (final p in ps)
@@ -207,6 +211,7 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
                       if (col.ecart)
                         DataCell(Text(francs(p.ecart! * p.produitPrixAchat, signeExplicite: true),
                             style: TextStyle(color: _couleur(context, p), fontWeight: FontWeight.bold))),
+                      if (noteCol) DataCell(BoutonCommentaire(inventoryId: widget.inventoryId, product: p)),
                     ]),
                 ],
               ),
@@ -231,6 +236,7 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(p.produitName, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, color: nv.encre)),
+                    ApercuCommentaire(inventoryId: widget.inventoryId, product: p),
                     Text(
                         [
                           if (p.stockTheoriqueConnu) 'Théo ${theo(p)}',
@@ -249,6 +255,7 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
                     Text(signe(e), style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: _couleur(context, p))),
                     Text(francs(e * p.produitPrixAchat, signeExplicite: true), style: TextStyle(color: nv.gris, fontSize: 13)),
                   ]),
+                BoutonCommentaire(inventoryId: widget.inventoryId, product: p),
               ]),
             ),
         ], cols, spacing: 8),

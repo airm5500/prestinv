@@ -136,7 +136,7 @@ class EntryProvider with ChangeNotifier {
   }
 
   /// Écrit la saisie dans la file persistante (sur disque) — AVANT tout envoi.
-  Future<void> _enregistrer(Product p, int quantite, String inventoryId) async {
+  Future<void> _enregistrer(Product p, int quantite, String inventoryId, {int? ajout}) async {
     _inventoryId = inventoryId;
     final q = _queue;
     if (q == null) return;
@@ -151,6 +151,7 @@ class EntryProvider with ChangeNotifier {
       rayonLibelle: _selectedRayon?.libelle ?? p.locationLabel,
       origine: _selectedRayon == null ? OrigineSaisie.rapide : OrigineSaisie.guidee,
       auteur: auteur,
+      ajout: ajout,
     );
   }
 
@@ -228,6 +229,19 @@ class EntryProvider with ChangeNotifier {
   /// enregistré : le filtre choisi auparavant revient à la prochaine ouverture du rayon.
   void filtrerOublis() {
     _activeFilter = ProductFilter(type: FilterType.oublis);
+    _runFilterLogic();
+    _currentProductIndex = 0;
+    notifyListeners();
+  }
+
+  /// 5.3.0 — filtre « Commentées » : [commentees] (ligne → texte du serveur, `str_TYPE=COMMENTE`) donne le
+  /// commentaire de CHAQUE ligne du rayon (absente : pas de commentaire) ; seules les lignes commentées restent.
+  /// Jamais enregistré (comme les oublis).
+  void filtrerCommentees(Map<int, String> commentees) {
+    for (final p in _allProducts) {
+      p.commentaire = commentees[p.id] ?? '';
+    }
+    _activeFilter = ProductFilter(type: FilterType.commentees);
     _runFilterLogic();
     _currentProductIndex = 0;
     notifyListeners();
@@ -318,6 +332,9 @@ class EntryProvider with ChangeNotifier {
         break;
       case FilterType.oublis:
         _filteredProducts = _allProducts.where((p) => p.dtUpdated == null && !_locallyTouchedProductIds.contains(p.id)).toList();
+        break;
+      case FilterType.commentees:
+        _filteredProducts = _allProducts.where((p) => (p.commentaire ?? '').trim().isNotEmpty).toList();
         break;
       default:
         _filteredProducts = List.from(_allProducts);
@@ -481,12 +498,14 @@ class EntryProvider with ChangeNotifier {
 
   /// Quantité saisie pour le produit courant : écrite dans la file persistante AVANT tout envoi.
   /// Valeur vide ou invalide : rien n'est enregistré (jamais de 0 implicite).
-  Future<void> updateQuantity(String value, String inventoryId) async {
+  /// [ajout] (5.3.0, demande 82 A) : « Ajouter » choisi — quantité ajoutée, confiée au serveur s'il fait
+  /// l'addition ; [value] reste le total estimé (envoyé tel quel sinon).
+  Future<void> updateQuantity(String value, String inventoryId, {int? ajout}) async {
     final p = currentProduct;
     if (p == null) return;
     final qte = SaisieInput.parseQuantite(value);
     if (qte == null) return;
-    await _enregistrer(p, qte, inventoryId);
+    await _enregistrer(p, qte, inventoryId, ajout: ajout);
     p.quantiteSaisie = qte;
     p.isSynced = false;
     _locallyTouchedProductIds.add(p.id);
@@ -495,10 +514,10 @@ class EntryProvider with ChangeNotifier {
 
   /// Quantité [p.quantiteSaisie] d'un produit trouvé par recherche / scan : écrite dans la file
   /// persistante même si le produit n'est pas (ou plus) dans la liste affichée.
-  Future<void> updateSpecificProduct(Product p, String inventoryId) async {
+  Future<void> updateSpecificProduct(Product p, String inventoryId, {int? ajout}) async {
     final q = p.quantiteSaisie;
     if (q == null) return; // jamais de 0 implicite (l'appelant pose toujours la quantité saisie)
-    await _enregistrer(p, q, inventoryId);
+    await _enregistrer(p, q, inventoryId, ajout: ajout);
     p.isSynced = false;
     final index = _allProducts.indexWhere((item) => item.id == p.id);
     if (index != -1) {

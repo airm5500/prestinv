@@ -20,6 +20,7 @@ import 'package:prestinv/scan/champ_douchette.dart';
 import 'package:prestinv/scan/douchette.dart';
 import 'package:prestinv/ui/clavier.dart';
 import 'package:prestinv/ui/dialogues.dart';
+import 'package:prestinv/ui/ecrans/commentaire_ligne.dart';
 import 'package:prestinv/ui/etats.dart';
 import 'package:prestinv/ui/exports.dart';
 import 'package:prestinv/ui/presentation_style.dart';
@@ -481,6 +482,7 @@ class _NvRestantsScreenState extends State<NvRestantsScreen> {
                         Text(p.produitName, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: nv.encre)),
                         Text('CIP ${p.produitCip}${p.locationLabel != null ? ' · ${p.locationLabel}' : ''}', maxLines: 1, overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: nv.gris, fontSize: 13.5)),
+                        ApercuCommentaire(inventoryId: widget.inventaire.id, product: p),
                       ]),
                     ),
                     const SizedBox(width: 8),
@@ -489,6 +491,8 @@ class _NvRestantsScreenState extends State<NvRestantsScreen> {
                       Text(config.showTheoreticalStock && p.quantiteInitiale != null ? '${p.quantiteInitiale}' : '***',
                           style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19, color: (p.quantiteInitiale ?? 0) < 0 ? nv.manquant : nv.encre)),
                     ]),
+                    // 5.3.0 : icône « note » à droite, sa propre zone de toucher (la carte ouvre la quantité).
+                    BoutonCommentaire(inventoryId: widget.inventaire.id, product: p),
                   ]),
                 ),
             ], cols, spacing: 10),

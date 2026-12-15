@@ -739,3 +739,78 @@ lecture par pages fiable, un ordre total (`ORDER BY strNAME, lgINVENTAIREFAMILLE
 - `mode` absent → remplace (non-régression des terminaux actuels).
 - Paramètre « 1 », « OUI », « o », « true » → `cumulQuantite: true` ; « 0 », « non », vide → `false`.
 - `GET user/droits` → `droitsInventaire.cumulQuantite` suit le paramètre sans reconnexion.
+
+#### État au 15/12/2026 (lu par l'application 5.3.0, serveur en lecture seule)
+
+Livrée sur la branche **`PRES-/demande82-cumul-inventaire`** (`838e4ddc`, contre-vérifications `217dbe4f` et
+`6bef70f3`, 15/12), **pas encore fusionnée** dans `integration/recette-2026-10-29` (`be0de489`). Point par point :
+
+| Point | Livré | Conforme à ce que l'application attend | Écart |
+|---|---|---|---|
+| A — `mode: "ajouter"` + `cle` sur `POST v1/inventaire/ligne/quantite` | oui (`InventaireServiceImpl.ajouterQuantiteLigne`, une instruction `int_NUMBER = CASE WHEN dt_UPDATED IS NULL …`, clé réservée d'abord, `LOCK IN SHARE MODE` pour deux envois simultanés de la même clé) | oui : réponse `{success:1, id, ajoute, dejaTraite, quantite?}`, `quantite` seulement avec `P_INVENTAIRE_VOIR_DEJA_COMPTE`, même clé = même réponse sans seconde addition, 400 `MODE_INVALIDE`, mode absent / `remplacer` inchangé, annonce `capacites.cumulServeur: true` à la connexion | ligne inconnue et inventaire clôturé en `200 {success:0, errors}` / `{success:0, code:"INVENTAIRE_CLOTURE"}` (demandé : 404 / 409) — même forme que le mode « remplacer » de cette route, lue par l'application ; clés gardées 30 jours (demandé : 7 au moins) ; même clé pour une autre saisie : 409 `CLE_REUTILISEE` (en plus) |
+| B — lecture tolérante de `KEY_INVENTAIRE_CUMUL_QUANTITE` | oui (`ReceptionMobileService.cumulActif` : 1, oui, o, true, vrai, y, yes, casse et espaces ignorés) | oui | aucun |
+| C — `droitsInventaire` dans `GET v1/user/droits` | oui (`AccountResource`, même forme que `droits` de la connexion) | oui | aucun |
+| D — compression gzip, ordre total des routes `details*` | **non** (aucun réglage de compression ni filtre ; `ORDER BY o.lgFAMILLEID.strNAME ASC` seul) | — | reste à faire (facultatif) |
+
+Adaptations de l'application (5.3.0) : « Ajouter » (saisie guidée, scan) envoie `mode: "ajouter"` + `cle` (32
+caractères, gardée avec la saisie : un renvoi après réponse perdue ne compte jamais deux fois) **seulement** si la
+connexion annonce `capacites.cumulServeur` — un serveur plus ancien ignore `mode` et remplacerait par la saisie ; la
+quantité finale rendue par le serveur remplace le total estimé ; 400 `MODE_INVALIDE` ou route absente → la saisie
+repart en total, comme en 5.2.0, et le serveur n'est plus essayé ; une saisie encore en attente sur la ligne → total
+(jamais deux ajouts mêlés). `GET v1/user/droits` relu à l'ouverture d'un inventaire, seulement sur un serveur qui
+annonce la demande 82 (aucune requête de plus sinon). Restent en 5.2.0 : « Ajouter » sans voir la quantité déjà
+comptée (compte sans `P_INVENTAIRE_VOIR_DEJA_COMPTE`) — « Remplacer » seul, le total ne pouvant pas être affiché ;
+versement de la collecte (route `versement`, déjà additionnée par le serveur).
+
+### Demande 85 — commentaire de ligne dans les routes de lecture de l'application (Prestige Inventaire V3 5.3.0)
+
+*Émetteur : application **Prestige Inventaire V3** (`prestinv`, branche `claude/refonte`, version 5.3.0+31). Date :
+15/12/2026. En réponse à la transmission du serveur « commentaire par ligne d'inventaire » du 15/12
+(`docs/serveur/TRANSMISSION_MOBILE_2026-12-15_commentaire-ligne-inventaire.md`), qui demande de signaler une autre route
+de lecture. Serveur lu (lecture seule) : dépôt `prestige`, branche `integration/recette-2026-10-29` (`be0de489`, avec
+`66ddec54b` et `V8.5.9`) ; même code sur `PRES-/demande82-cumul-inventaire` (`6bef70f3`).*
+
+Ajout rétrocompatible : un champ de plus dans des lignes JSON existantes ; les terminaux actuels l'ignorent.
+
+#### Constat (lu dans le code du serveur)
+
+- L'application ne lit PAS les lignes par `GET v1/inventaire/detail` (route de l'écran web, qui porte bien
+  `str_COMMENTAIRE`, `InventaireRessource.ligneDetailInventaire`). Elle lit les routes `ErpRessource` :
+  `GET v1/ws/inventaires/details`, `detailsAll`, `detailsUntouchedRayon`, `detailsTouchedRayon`, `detailsAllUntouched`,
+  `detailsAllTouched`, `detailsAllEcarts` (pagination `page` / `maxResult`).
+- Ces sept routes rendent `DetailInventaireDTO` (`InventaireServiceImpl.fetchDetails*`, constructeur JPQL : `id`,
+  `strNAME`, `intCIP`, `intPAF`, `intPRICE`, `intNUMBERINIT`, `intNUMBER`, `boolINVENTAIRE`, `dtUPDATED`, puis l'auteur
+  par `avecAuteurs`). **Aucune ne porte le commentaire.**
+- Conséquence : sans une requête de plus, l'application ne sait ni qu'une ligne est commentée, ni que le serveur gère
+  les commentaires. Or la transmission exige « pas de requête nouvelle tant que l'agent ne touche pas l'icône ».
+
+#### Demande (ajout)
+
+1. Ajouter à `DetailInventaireDTO` le commentaire de la ligne, **lu dans la même requête** (`o.strCOMMENTAIRE` dans le
+   constructeur JPQL des sept `fetchDetails*` ; aucune requête de plus, aucun coût par ligne), rendu sous la clé
+   **`str_COMMENTAIRE`** (chaîne, `""` sans commentaire, jamais `null`, jamais masquée par les droits), comme
+   `v1/inventaire/detail`. L'application accepte aussi la clé `commentaire` (nom par défaut d'un accesseur
+   `getCommentaire`) : le nom exact importe moins que sa présence sur **toutes** les lignes.
+2. Mêmes règles que l'écran web : texte enregistré (normalisé par `CommentairesInventaire.normaliser`), 255 caractères
+   au plus ; une ligne commentée reste « non comptée » tant que `dt_UPDATED` est vide.
+3. (Facultatif) `capacites.commentaireLigne: true` dans la réponse de `POST v1/user/auth` (même objet que
+   `capacites.cumulServeur` de la demande 82), pour un serveur qui aurait la route d'écriture sans le champ.
+
+#### Impact dans l'application
+
+- 5.3.0 lit déjà le champ (les deux clés) : dès sa mise en service, l'icône « note » apparaît sur chaque ligne
+  (contour sans commentaire, pleine avec la première ligne du texte sous le libellé), **sans aucune requête de plus**.
+- En attendant (serveur V8.5.9 actuel) : l'icône est masquée tant que le champ est absent ; elle apparaît pour les
+  lignes de l'inventaire après le filtre « Commentées » (UNE requête `GET v1/inventaire/detail?str_TYPE=COMMENTE`,
+  à la demande de l'agent, qui donne aussi le commentaire de toutes les lignes) ou après un commentaire enregistré
+  depuis l'appareil. L'écriture (`POST v1/inventaire/ligne/commentaire`) est utilisée telle quelle.
+- Serveur ancien (sans `V8.5.9`) : rien ne change (icône masquée, filtre « Commentées » : message « Ce serveur
+  Prestige ne gère pas encore les commentaires de ligne »).
+
+#### Tests serveur à prévoir
+
+- Les sept routes `ws/inventaires/details*` : `str_COMMENTAIRE` présent sur chaque ligne, `""` sans commentaire,
+  identique à `v1/inventaire/detail` pour la même ligne ; avec et sans `page` / `maxResult`.
+- Compte sans `P_INVENTAIRE_VOIR_STOCK_THEORIQUE` / `P_INVENTAIRE_VOIR_DEJA_COMPTE` : `quantiteInitiale` /
+  `quantiteSaisie` toujours masqués, `str_COMMENTAIRE` présent.
+- Nombre de requêtes SQL par page inchangé (le commentaire vient de la même ligne `t_inventaire_famille`).

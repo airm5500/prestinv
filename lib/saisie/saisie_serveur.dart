@@ -65,3 +65,28 @@ abstract class SaisieServeur {
   /// Session expirée ou accès refusé : lève [SessionServeurExpiree].
   Future<InventairesOuverts?> inventairesOuverts();
 }
+
+/// 5.3.0 (demande 82 A) — résultat d'un envoi « ajouter » fait par le serveur.
+class ResultatAjout {
+  final ReponseEnvoi reponse;
+
+  /// Le serveur n'a pas le mode « ajouter » (400 MODE_INVALIDE, route absente) : rien n'a été enregistré,
+  /// l'appelant envoie la quantité TOTALE comme avant.
+  final bool nonGere;
+
+  /// Quantité finale de la ligne (seulement avec le droit de voir le déjà compté) ; null : non communiquée.
+  final int? quantiteFinale;
+
+  /// Même clé déjà reçue : le serveur a rendu sa réponse d'origine, sans seconde addition.
+  final bool dejaTraite;
+  const ResultatAjout(this.reponse, {this.nonGere = false, this.quantiteFinale, this.dejaTraite = false});
+}
+
+/// 5.3.0 (demande 82 A) — serveur qui additionne lui-même une saisie « Ajouter » (une ligne, une clé).
+abstract class ServeurCumul {
+  /// La connexion a annoncé `capacites.cumulServeur: true`.
+  bool get cumulServeur;
+
+  /// Ajoute [saisie] à la ligne [ligneId] ; [cle] identifie la saisie (renvoi sans doublon). Ne lève jamais.
+  Future<ResultatAjout> ajouterQuantite(int ligneId, int saisie, String cle);
+}

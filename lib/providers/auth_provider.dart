@@ -84,6 +84,9 @@ class AuthProvider with ChangeNotifier {
           appConfig.appliquerDroitsServeur(_user!.droitsInventaire);
           // 4.15 : serveur à jour (réponse avec `role` / `droits`, demande 10) → routes récentes essayées.
           ApiService.noterServeur(appConfig.currentApiUrl, recent: responseData['droits'] is Map || responseData['role'] is Map);
+          // 5.3.0 (demande 82 A) : `capacites.cumulServeur` → « Ajouter » fait par le serveur (mode ajouter + clé).
+          final capacites = responseData['capacites'];
+          ApiService.noterCumulServeur(appConfig.currentApiUrl, capacites is Map && capacites['cumulServeur'] == true);
           _parseAndSetCookie(response);
 
           // « Rester connecté » : identifiant dans les préférences, mot de passe dans le stockage

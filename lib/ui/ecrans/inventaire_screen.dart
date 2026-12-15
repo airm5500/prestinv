@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:prestinv/api/api_service.dart';
 import 'package:prestinv/config/app_config.dart';
 import 'package:prestinv/models/inventory.dart';
+import 'package:prestinv/models/user.dart';
 import 'package:prestinv/providers/auth_provider.dart';
 import 'package:prestinv/saisie/saisie.dart';
 import 'package:prestinv/saisie/saisie_queue.dart';
@@ -44,6 +45,17 @@ class _NvInventaireScreenState extends State<NvInventaireScreen> {
     super.initState();
     InventaireCourant.ecrire(_inv.id);
     _avancement.charger(_inv.id);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _relireDroits());
+  }
+
+  /// 5.3.0 (demande 82 C) : serveur qui annonce la demande 82 → droits d'inventaire relus (`GET v1/user/droits`) à
+  /// l'ouverture de l'inventaire : un changement du paramètre de cumul est vu sans reconnexion. Serveur sans la
+  /// demande 82 : aucune requête.
+  Future<void> _relireDroits() async {
+    if (!mounted) return;
+    final config = context.read<AppConfig>();
+    final d = DroitsInventaire.depuis(await _api().relireDroitsInventaire());
+    if (d != null && mounted) config.appliquerDroitsServeur(d);
   }
 
   @override

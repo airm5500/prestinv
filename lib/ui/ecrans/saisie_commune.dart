@@ -276,10 +276,11 @@ mixin SaisieCommune<T extends StatefulWidget> on State<T>, DouchetteCibleMixin<T
   }
 
   /// Quantité d'un produit scanné : écrite dans la file persistante avant tout envoi.
-  Future<bool> enregistrerScan(Product product, int quantite) async {
+  /// [ajout] (5.3.0, demande 82 A) : « Ajouter » choisi (quantité ajoutée, confiée au serveur s'il l'annonce).
+  Future<bool> enregistrerScan(Product product, int quantite, {int? ajout}) async {
     product.quantiteSaisie = quantite;
     try {
-      await entry.updateSpecificProduct(product, inventoryId);
+      await entry.updateSpecificProduct(product, inventoryId, ajout: ajout);
     } catch (e) {
       if (mounted) nvMessage(context, 'Enregistrement impossible sur l\'appareil : $e', ton: context.nv.erreur);
       return false;

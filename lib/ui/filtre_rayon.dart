@@ -5,6 +5,7 @@
 //  - par ordre alphabétique : même règle de paire (De ET À), De ≤ À ;
 //  - raccourci « Seulement les produits pas encore comptés (oublis) » : vrai filtre distinct du filtre
 //    par numéro (les champs De / À ne montrent plus « Rattrapage / Oublis ») ;
+//  - 5.3.0 : raccourci « Commentées » (lignes portant un commentaire, lues sur le serveur) ;
 //  - « Effacer le filtre » dans la fenêtre ; « Annuler » remet le filtre tel qu'il était (une valeur
 //    tapée par erreur n'est jamais gardée : les champs sont repris du filtre APPLIQUÉ à chaque ouverture).
 // Les champs ne sont pré-remplis qu'avec des valeurs du même type (numéros pour « par numéro »).
@@ -67,6 +68,7 @@ String? libelleFiltreActif(ProductFilter f, int produits) {
   if (!f.isActive) return null;
   final n = '$produits produit${produits > 1 ? 's' : ''}';
   if (f.estOublis) return 'Filtre : oublis (pas encore comptés) · $n';
+  if (f.type == FilterType.commentees) return 'Filtre : lignes commentées · $n';
   if (f.type == FilterType.numeric) return 'Filtre : n° ${f.from} à ${f.to} · $n';
   if (f.type == FilterType.alphabetic) return 'Filtre : ${f.from} à ${f.to} · $n';
   return null;
@@ -88,6 +90,11 @@ class EffacerFiltre extends ChoixFiltre {
 
 class FiltrerOublis extends ChoixFiltre {
   const FiltrerOublis();
+}
+
+/// 5.3.0 — « Commentées » : lignes portant un commentaire (lues sur le serveur, `str_TYPE=COMMENTE`).
+class FiltrerCommentees extends ChoixFiltre {
+  const FiltrerCommentees();
 }
 
 /// Ouvre la fenêtre « Filtrer le rayon ». null : Annuler (rien ne change).
@@ -217,6 +224,14 @@ class _FenetreFiltreState extends State<FenetreFiltre> {
                 style: OutlinedButton.styleFrom(side: BorderSide(color: nv.ligne), shape: const StadiumBorder()),
                 onPressed: () => Navigator.of(context).pop(const FiltrerOublis()),
                 child: Text('Seulement les produits pas encore comptés (oublis : ${widget.oublis})', textAlign: TextAlign.center),
+              ),
+              const SizedBox(height: 6),
+              OutlinedButton.icon(
+                key: const ValueKey('nv-filtre-commentees'),
+                style: OutlinedButton.styleFrom(side: BorderSide(color: nv.ligne), shape: const StadiumBorder()),
+                onPressed: () => Navigator.of(context).pop(const FiltrerCommentees()),
+                icon: const Icon(Icons.sticky_note_2_outlined, size: 18),
+                label: const Text('Commentées (lignes avec un commentaire)', textAlign: TextAlign.center),
               ),
             ]),
           ),

@@ -6,7 +6,9 @@ import 'dart:convert';
 // [oublis] (4.13, nouvelle interface) : produits pas encore comptés — un VRAI filtre, distinct du
 // filtre par numéro (avant : filtre « numérique » détourné avec « Rattrapage / Oublis », gardé pour les
 // écrans d'origine). Ajouté en fin d'énumération : les index enregistrés ne changent pas.
-enum FilterType { none, numeric, alphabetic, oublis }
+// [commentees] (5.3.0, nouvelle interface) : lignes portant un commentaire (filtre `str_TYPE=COMMENTE` du serveur),
+// ajouté en fin d'énumération ; jamais enregistré (comme les oublis).
+enum FilterType { none, numeric, alphabetic, oublis, commentees }
 
 class ProductFilter {
   final FilterType type;

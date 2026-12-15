@@ -21,6 +21,9 @@ class FauxProduit {
 
   /// Auteur de la dernière quantité posée par la route « avec auteur ».
   String? auteur;
+
+  /// 5.3.0 — commentaire de la ligne en base (`str_COMMENTAIRE`, null = aucun).
+  String? commentaire;
   FauxProduit(this.id, this.cip, this.nom, this.rayon, this.theorique, {int? saisi, this.ean}) : saisi = saisi ?? theorique;
 
   /// Même produit dans un AUTRE inventaire (ligne [nouvelId], jamais comptée).
@@ -99,6 +102,49 @@ class FauxPrestige {
 
   /// Route POST /inventaire/ligne/quantite absente (ancien serveur : 404).
   bool sansRouteLigneQuantite = false;
+
+  // --- 5.3.0 : commentaire par ligne (serveur V8.5.9, commit 66ddec54b) et demande 82 ---
+
+  /// Serveur avec le commentaire de ligne : `POST inventaire/ligne/commentaire`, `GET inventaire/detail`
+  /// (`str_COMMENTAIRE` de chaque ligne, filtre `str_TYPE=COMMENTE`). Faux : routes absentes (404 HTML).
+  bool commentaires = false;
+
+  /// Demande 85 : `str_COMMENTAIRE` aussi dans les lignes des routes `ws/inventaires/details*`.
+  bool commentaireDansLignes = false;
+
+  /// Inventaire clôturé : `ligne/commentaire` répond 409.
+  bool inventaireCloture = false;
+
+  /// Lignes supprimées sur le poste : `ligne/commentaire` répond 404 JSON.
+  final Set<int> lignesSupprimees = {};
+
+  /// Commentaires reçus (ligne, texte tel qu'envoyé).
+  final List<(int, String)> commentairesRecus = [];
+
+  /// Demande 82 livrée (branche PRES-/demande82-cumul-inventaire) : `capacites.cumulServeur` à la connexion, mode
+  /// « ajouter » + clé sur `ligne/quantite`, `droitsInventaire` dans `GET user/droits`.
+  bool cumulServeur82 = false;
+
+  /// Serveur qui a annoncé la demande 82 mais refuse le mode (400 MODE_INVALIDE) : l'application revient au total.
+  bool modeInvalide82 = false;
+
+  /// Les N prochaines réponses « ajouter » se perdent APRÈS l'addition (Wi-Fi coupé).
+  int ajoutsReponsePerdue = 0;
+
+  /// Saisies « ajouter » reçues (ligne, quantité, clé).
+  final List<(int, int, String)> ajoutsRecus = [];
+  final Map<String, (String, int)> _clesAjout = {};
+
+  /// Même normalisation que le serveur (CommentairesInventaire.normaliser) : une ligne, espaces réduits, 255
+  /// caractères (points de code) au plus ; vide → null.
+  static String? normaliserCommentaire(String? t) {
+    if (t == null) return null;
+    var r = t.replaceAll(RegExp(r'[\x00-\x1F\x7F\u2028\u2029]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (r.isEmpty) return null;
+    final points = r.runes.toList();
+    if (points.length > 255) r = String.fromCharCodes(points.take(255)).trim();
+    return r;
+  }
 
   /// Création : réponse forcée (corps JSON) ; null = succès.
   Map<String, dynamic>? reponseCreation;
@@ -209,6 +255,7 @@ class FauxPrestige {
     Map<String, dynamic> ligneJson(FauxProduit p) => {
           ...p.toJson(),
           if (routesRecentes && p.auteur != null) ...{'auteurId': 'U-${p.auteur}', 'auteurLogin': p.auteur, 'auteurNom': nomsAuteurs[p.auteur] ?? p.auteur},
+          if (commentaireDansLignes) 'str_COMMENTAIRE': p.commentaire ?? '',
         }
           // 5.1.0 : champ masqué par le serveur = ABSENT de la ligne.
           ..removeWhere((k, _) => (k == 'quantiteInitiale' && voirStockTheorique == false) || (k == 'quantiteSaisie' && voirDejaCompte == false));
@@ -223,12 +270,90 @@ class FauxPrestige {
       return http.Response.bytes(corps, 200, headers: {'content-type': 'application/json; charset=utf-8'});
     }
 
+    if (req.method == 'POST' && fin == 'commentaire' && chemin.endsWith('ligne/commentaire')) {
+      if (!commentaires) return http.Response('<html>Not Found</html>', 404, headers: {'content-type': 'text/html'});
+      final b = json.decode(req.body) as Map<String, dynamic>;
+      final id = int.tryParse('${b['lg_INVENTAIRE_FAMILLE_ID']}');
+      final p = _ligne(id);
+      if (p == null || lignesSupprimees.contains(id)) {
+        return http.Response.bytes(utf8.encode(json.encode({'success': false, 'errors': "Cette ligne d'inventaire n'existe plus."})), 404,
+            headers: {'content-type': 'application/json; charset=utf-8'});
+      }
+      if (inventaireCloture) {
+        return http.Response.bytes(
+            utf8.encode(json.encode({'success': false, 'errors': "Cet inventaire est clôturé : le commentaire n'a pas été enregistré."})), 409,
+            headers: {'content-type': 'application/json; charset=utf-8'});
+      }
+      final texte = '${b['str_COMMENTAIRE'] ?? ''}';
+      commentairesRecus.add((p.id, texte));
+      p.commentaire = normaliserCommentaire(texte);
+      return http.Response.bytes(utf8.encode(json.encode({'success': true, 'str_COMMENTAIRE': p.commentaire ?? ''})), 200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }
+    if (req.method == 'GET' && fin == 'detail' && chemin.endsWith('inventaire/detail')) {
+      if (!commentaires) return http.Response('<html>Not Found</html>', 404, headers: {'content-type': 'text/html'});
+      final ls = lignesDe(q['lg_INVENTAIRE_ID']);
+      final type = (q['str_TYPE'] ?? '').toUpperCase();
+      final choisies = type == 'COMMENTE' ? ls.where((p) => (p.commentaire ?? '').isNotEmpty).toList() : ls;
+      final debut = int.tryParse(q['start'] ?? '') ?? 0, limite = int.tryParse(q['limit'] ?? '') ?? 10;
+      return http.Response.bytes(
+          utf8.encode(json.encode({
+            'total': choisies.length,
+            'results': [
+              for (final p in choisies.skip(debut).take(limite))
+                {
+                  'lg_INVENTAIRE_FAMILLE_ID': p.id,
+                  'lg_INVENTAIRE_ID': q['lg_INVENTAIRE_ID'],
+                  'int_CIP': p.cip,
+                  'str_COMMENTAIRE': p.commentaire ?? '',
+                  'str_NAME': p.nom,
+                  'int_NUMBER_AVAILABLE': p.saisi,
+                  'bool_COMPTE': p.dtUpdated != null,
+                },
+            ],
+          })),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }
+    if (req.method == 'GET' && fin == 'droits' && chemin.endsWith('user/droits')) {
+      if (!cumulServeur82) return http.Response('<html>Not Found</html>', 404, headers: {'content-type': 'text/html'});
+      return http.Response(json.encode({'success': true, 'droitsInventaire': {'creerInventaire': true, ...droitsInventaire}}), 200);
+    }
     if (req.method == 'POST' && fin == 'quantite') {
       if (sansRouteLigneQuantite) return http.Response('', 404);
       if (verrouPut != null) await verrouPut!.future;
       final b = json.decode(req.body) as Map<String, dynamic>;
       final id = int.tryParse('${b['lg_INVENTAIRE_FAMILLE_ID']}');
       final quantite = (b['int_NUMBER'] as num?)?.toInt();
+      // Demande 82 A (serveur à jour) ; un serveur plus ancien IGNORE `mode` (il remplacerait) : l'application ne
+      // l'envoie donc qu'à un serveur qui l'annonce.
+      final mode = '${b['mode'] ?? ''}'.trim().toLowerCase();
+      if ((cumulServeur82 || modeInvalide82) && mode.isNotEmpty && mode != 'remplacer') {
+        if (mode != 'ajouter' || modeInvalide82) return http.Response(json.encode({'success': 0, 'code': 'MODE_INVALIDE', 'errors': 'Mode attendu : ajouter ou remplacer.'}), 400);
+        final cle = '${b['cle'] ?? ''}'.trim();
+        if (cle.length < 16 || cle.length > 64) return http.Response(json.encode({'success': 0, 'code': 'CLE_INVALIDE'}), 400);
+        if (quantite == null || quantite < 0) return http.Response(json.encode({'success': 0, 'errors': 'Quantite invalide.'}), 200);
+        final p = _ligne(id);
+        if (p == null) return http.Response(json.encode({'success': 0, 'errors': "Cette ligne d'inventaire n'existe plus."}), 200);
+        final empreinte = 'ligne|${p.id}|$quantite';
+        final deja = _clesAjout[cle];
+        if (deja != null) {
+          if (deja.$1 != empreinte) return http.Response(json.encode({'success': 0, 'code': 'CLE_REUTILISEE'}), 409);
+          return http.Response(
+              json.encode({'success': 1, 'id': p.id, 'ajoute': quantite, 'dejaTraite': true, if (voirDejaCompte != false) 'quantite': deja.$2}), 200);
+        }
+        ajoutsRecus.add((p.id, quantite, cle));
+        p
+          ..saisi = p.dtUpdated == null ? quantite : p.saisi + quantite
+          ..dtUpdated = '2026-12-15T10:00:00'
+          ..auteur = 'admin';
+        _clesAjout[cle] = (empreinte, p.saisi);
+        if (ajoutsReponsePerdue > 0) {
+          ajoutsReponsePerdue--;
+          throw const SocketException('Connection reset');
+        }
+        return http.Response(json.encode({'success': 1, 'id': p.id, 'ajoute': quantite, 'dejaTraite': false, if (voirDejaCompte != false) 'quantite': p.saisi}), 200);
+      }
       if (quantite == null || quantite < 0) return http.Response(json.encode({'success': 0, 'errors': 'Quantite invalide.'}), 200);
       final p = _ligne(id);
       if (p == null) return http.Response(json.encode({'success': 0, 'errors': "Cette ligne d'inventaire n'existe plus."}), 200);
@@ -493,6 +618,7 @@ class FauxPrestige {
               'str_FIRST_NAME': 'Test',
               if (routesRecentes) 'role': {'code': 'PHARMACIEN', 'libelle': 'Pharmacien'},
               if (routesRecentes) 'droits': {'creerInventaire': true, ...droitsInventaire},
+              if (cumulServeur82 || modeInvalide82) 'capacites': {'cumulServeur': true},
             }),
             200,
             headers: {'set-cookie': 'JSESSIONID=abc; Path=/'});

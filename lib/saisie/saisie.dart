@@ -55,6 +55,13 @@ class SaisieLigne {
   bool envoiAuto;
 
   String auteur;
+
+  /// 5.3.0 (demande 82 A) — saisie « Ajouter » confiée au serveur : quantité à AJOUTER (le serveur additionne,
+  /// deux terminaux s'additionnent) et clé de la saisie (renvoi sans doublon). [quantite] garde le total estimé
+  /// par l'appareil (déjà compté + saisie), envoyé tel quel si le serveur ne gère pas l'ajout. null : quantité
+  /// TOTALE, comme avant.
+  int? ajout;
+  String? cleAjout;
   final DateTime creeLe;
   DateTime modifieLe;
   DateTime? envoyeeLe;
@@ -76,6 +83,8 @@ class SaisieLigne {
     this.origine = OrigineSaisie.guidee,
     this.envoiAuto = false,
     this.auteur = '',
+    this.ajout,
+    this.cleAjout,
     required this.creeLe,
     required this.modifieLe,
     this.envoyeeLe,
@@ -106,6 +115,8 @@ class SaisieLigne {
         'orig': origine.name,
         'auto': envoiAuto,
         'auteur': auteur,
+        if (ajout != null) 'aj': ajout,
+        if (cleAjout != null) 'cleAj': cleAjout,
         'cree': creeLe.toIso8601String(),
         'modif': modifieLe.toIso8601String(),
         'env': envoyeeLe?.toIso8601String(),
@@ -139,6 +150,8 @@ class SaisieLigne {
       origine: enumDe(OrigineSaisie.values, j['orig'], OrigineSaisie.guidee),
       envoiAuto: j['auto'] == true,
       auteur: '${j['auteur'] ?? ''}',
+      ajout: (j['aj'] as num?)?.toInt(),
+      cleAjout: j['cleAj'] is String ? j['cleAj'] as String : null,
       creeLe: cree,
       modifieLe: DateTime.tryParse('${j['modif']}') ?? cree,
       envoyeeLe: j['env'] == null ? null : DateTime.tryParse('${j['env']}'),

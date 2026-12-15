@@ -24,6 +24,7 @@ import 'package:prestinv/scan/douchette.dart';
 import 'package:prestinv/ui/clavier.dart';
 import 'package:prestinv/ui/dialogues.dart';
 import 'package:prestinv/ui/ecrans/choix_rayon_screen.dart';
+import 'package:prestinv/ui/ecrans/commentaire_ligne.dart';
 import 'package:prestinv/ui/ecrans/cumuls_screen.dart';
 import 'package:prestinv/ui/ecrans/ecarts_screen.dart';
 import 'package:prestinv/ui/ecrans/feuille_quantite.dart';
@@ -131,6 +132,7 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
     }
     final saisie = SaisieInput.parseQuantite(_quantite)!;
     var total = saisie;
+    int? ajoutServeur;
     final produit = provider.currentProduct;
     if (produit == null) return;
     if (config.isCumulEnabled) {
@@ -144,6 +146,7 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
         if (ajouter == null) return;
         if (ajouter) {
           total = existant + saisie;
+          ajoutServeur = saisie;
           provider.addCumulLog(produit, existant, saisie);
         }
       }
@@ -152,7 +155,7 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
       if (!mounted || !await confirmerGrandeQuantite(context, total)) return;
     }
     try {
-      await provider.updateQuantity(total.toString(), inventoryId);
+      await provider.updateQuantity(total.toString(), inventoryId, ajout: ajoutServeur);
     } catch (e) {
       if (mounted) nvMessage(context, 'Enregistrement impossible sur l\'appareil : $e', ton: context.nv.erreur);
       return;
@@ -233,10 +236,26 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
         await provider.applyFilter(ProductFilter(type: FilterType.none), inventoryId);
       case FiltrerOublis():
         provider.filtrerOublis();
+      case FiltrerCommentees():
+        await _filtrerCommentees();
       case null:
         break; // Annuler : le filtre reste tel qu'il était
     }
     reprendreFocusScan();
+  }
+
+  /// 5.3.0 — « Commentées » : UNE requête, à la demande (`str_TYPE=COMMENTE`) ; elle donne aussi le commentaire de
+  /// toutes les lignes (icône « note » visible même si les routes de lecture ne le portent pas encore, demande 85).
+  Future<void> _filtrerCommentees() async {
+    final provider = entry;
+    try {
+      final commentees = await api.lignesCommentees(inventoryId);
+      if (!mounted) return;
+      queue?.commentaires.connaitre(inventoryId, commentees);
+      provider.filtrerCommentees(commentees);
+    } catch (e) {
+      if (mounted) nvMessage(context, messageErreur(e), ton: context.nv.erreur);
+    }
   }
 
   Future<void> _retirerFiltre() async {
@@ -465,18 +484,26 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
       key: const ValueKey('nv-carte-produit'),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SizedBox(
-          key: const ValueKey('nv-zone-nom'),
-          height: hauteurNom,
-          child: Text(p.produitName,
-              key: const ValueKey('nv-produit-courant'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              strutStyle: const StrutStyle(fontSize: _tailleNom, height: _interligneNom, forceStrutHeight: true),
-              style: TextStyle(fontSize: _tailleNom, fontWeight: FontWeight.w800, color: nv.encre, height: _interligneNom)),
-        ),
+        // 5.3.0 : icône « note » à droite du nom, loin du pavé et de la quantité (masquée sur un serveur ancien :
+        // la carte reste identique).
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: SizedBox(
+              key: const ValueKey('nv-zone-nom'),
+              height: hauteurNom,
+              child: Text(p.produitName,
+                  key: const ValueKey('nv-produit-courant'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  strutStyle: const StrutStyle(fontSize: _tailleNom, height: _interligneNom, forceStrutHeight: true),
+                  style: TextStyle(fontSize: _tailleNom, fontWeight: FontWeight.w800, color: nv.encre, height: _interligneNom)),
+            ),
+          ),
+          BoutonCommentaire(inventoryId: inventoryId, product: p, apres: reprendreFocusScan),
+        ]),
         const SizedBox(height: 2),
         Text('CIP ${p.produitCip} · PV ${francs(p.produitPrixUni)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: nv.gris, fontSize: 13.5)),
+        ApercuCommentaire(inventoryId: inventoryId, product: p, reserver: true),
         const SizedBox(height: 10),
         Row(children: [
           // 5.1.0 : stock théorique non communiqué par le serveur → case retirée (jamais « 0 »).

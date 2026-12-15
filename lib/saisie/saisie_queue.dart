@@ -34,8 +34,10 @@
 //    précédentes) sont reprises dans la file au premier lancement, sans perte ([migrerAnciennesCles]).
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:prestinv/inventaire/commentaires.dart';
 import 'package:prestinv/saisie/saisie.dart';
 import 'package:prestinv/saisie/saisie_serveur.dart';
 import 'package:prestinv/saisie/saisie_store.dart';
@@ -102,6 +104,31 @@ class SaisieQueue extends ChangeNotifier {
   static const motifCloture = 'Inventaire clôturé ou supprimé sur le serveur : quantité non envoyée.';
 
   SaisieQueue({required this.store, DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+
+  /// 5.3.0 — commentaires de ligne : MÊME FILE que les quantités (écrits sur l'appareil avant tout envoi, rejoués
+  /// par la reprise automatique en mode Direct, par « Envoyer » et après la reconnexion), sans rien changer aux
+  /// quantités ni à leurs compteurs. Voir lib/inventaire/commentaires.dart.
+  final FileCommentaires commentaires = FileCommentaires();
+
+  /// 5.3.0 — Rejoue les commentaires en attente (aucune requête s'il n'y en a pas). Session expirée : attend
+  /// la reconnexion.
+  Future<void> rejouerCommentaires() async {
+    await commentaires.load();
+    if (!commentaires.aRejouer || _sessionExpiree) return;
+    final s = _serveur();
+    if (s is CommentaireServeur) await commentaires.rejouer(s as CommentaireServeur);
+  }
+
+  /// 5.3.0 — Serveur pour un commentaire (null : pas connecté, ou serveur sans commentaires).
+  CommentaireServeur? serveurCommentaires() {
+    final s = _serveur();
+    return s is CommentaireServeur ? s as CommentaireServeur : null;
+  }
+
+  /// 5.3.0 — Inventaire clôturé connu de l'appareil (409 sur un commentaire, ou saisie refusée pour clôture) :
+  /// commentaires en lecture seule.
+  bool inventaireCloture(String inventaireId) =>
+      commentaires.cloture(inventaireId) || _lignes.values.any((s) => s.inventaireId == inventaireId && s.refusee && s.motif == motifCloture);
 
   final Map<String, SaisieLigne> _lignes = {};
   final Map<String, Future<ReponseEnvoi>> _enVol = {};
@@ -236,6 +263,8 @@ class SaisieQueue extends ChangeNotifier {
       _erreurLecture = 'Saisies enregistrées illisibles : $e';
     }
     _charge = true;
+    // 5.3.0 : commentaires en attente (indications sur les lignes après un redémarrage).
+    await commentaires.load();
     notifyListeners();
   }
 
@@ -259,12 +288,16 @@ class SaisieQueue extends ChangeNotifier {
     OrigineSaisie origine = OrigineSaisie.guidee,
     bool envoiAuto = false,
     String auteur = '',
+    int? ajout,
   }) async {
     if (quantite < 0) throw ArgumentError('quantité négative');
     await load();
     final now = _clock();
     final cle = SaisieLigne.cleDe(inventaireId, ligneId);
     var s = _lignes[cle];
+    // 5.3.0 (demande 82 A) : « Ajouter » confié au serveur seulement si la ligne n'a rien en attente ni en vol
+    // (sinon : total calculé par l'appareil, comme avant — jamais deux ajouts mêlés).
+    final ajoutServeur = ajout != null && ajout >= 0 && (s == null || (!s.enAttente && !_enVol.containsKey(cle))) ? ajout : null;
     if (s == null) {
       s = SaisieLigne(
         inventaireId: inventaireId,
@@ -278,6 +311,8 @@ class SaisieQueue extends ChangeNotifier {
         origine: origine,
         envoiAuto: envoiAuto,
         auteur: auteur,
+        ajout: ajoutServeur,
+        cleAjout: ajoutServeur == null ? null : nouvelleCleAjout(),
         creeLe: now,
         modifieLe: now,
       );
@@ -291,6 +326,8 @@ class SaisieQueue extends ChangeNotifier {
         ..tentatives = 0
         ..origine = origine
         ..envoiAuto = envoiAuto
+        ..ajout = ajoutServeur
+        ..cleAjout = ajoutServeur == null ? null : nouvelleCleAjout()
         ..modifieLe = now;
       if (inventaireLibelle.isNotEmpty) s.inventaireLibelle = inventaireLibelle;
       if (cip.isNotEmpty) s.cip = cip;
@@ -303,6 +340,11 @@ class SaisieQueue extends ChangeNotifier {
     notifyListeners();
     return s;
   }
+
+  static final Random _aleatoire = Random.secure();
+
+  /// 5.3.0 (demande 82 A) — clé d'une saisie « Ajouter » : 32 caractères hexadécimaux (le serveur en accepte 16 à 64).
+  static String nouvelleCleAjout() => List.generate(16, (_) => _aleatoire.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
 
   /// Saisie refusée remise en attente (action de l'utilisateur dans « À envoyer »).
   Future<void> renvoyer(String cle) async {
@@ -388,8 +430,18 @@ class SaisieQueue extends ChangeNotifier {
       if (s.envoyee) return ReponseEnvoi.ok;
       if (s.refusee) return ReponseEnvoi(ResultatEnvoi.refus, s.motif ?? 'Refusée');
       final version = s.version;
-      final quantite = s.quantite;
-      final requete = _poser(serveur, s.ligneId, quantite, auteurServeur: s.origine == OrigineSaisie.versement);
+      var quantite = s.quantite;
+      // 5.3.0 (demande 82 A) : « Ajouter » fait par le serveur quand il l'annonce ; sinon quantité totale.
+      final ajout = s.ajout, cleAjout = s.cleAjout;
+      final Future<ReponseEnvoi> requete;
+      if (ajout != null && cleAjout != null && serveur is ServeurCumul && (serveur as ServeurCumul).cumulServeur) {
+        requete = _ajouter(serveur as ServeurCumul, s, ajout, cleAjout, version).then((r) {
+          quantite = r.$2;
+          return r.$1;
+        });
+      } else {
+        requete = _poser(serveur, s.ligneId, quantite, auteurServeur: s.origine == OrigineSaisie.versement);
+      }
       _enVol[cle] = requete;
       notifyListeners();
       ReponseEnvoi r;
@@ -450,6 +502,30 @@ class SaisieQueue extends ChangeNotifier {
       }
     }
     return const ReponseEnvoi(ResultatEnvoi.reseau, 'Trop de corrections successives : nouvel essai plus tard.');
+  }
+
+  /// 5.3.0 (demande 82 A) — envoi « ajouter » ; serveur sans le mode (MODE_INVALIDE, route absente) : la ligne
+  /// redevient une quantité TOTALE (celle estimée par l'appareil) envoyée comme avant. Renvoie la réponse et la
+  /// quantité à noter « envoyée » (quantité finale du serveur si communiquée, sinon le total estimé).
+  Future<(ReponseEnvoi, int)> _ajouter(ServeurCumul serveur, SaisieLigne s, int ajout, String cle, int version) async {
+    final ResultatAjout r;
+    try {
+      r = await serveur.ajouterQuantite(s.ligneId, ajout, cle);
+    } catch (e) {
+      return (ReponseEnvoi(ResultatEnvoi.reseau, 'Erreur réseau : $e'), s.quantite);
+    }
+    if (r.nonGere) {
+      if (s.version == version) {
+        s
+          ..ajout = null
+          ..cleAjout = null;
+        await store.ecrire(s);
+      }
+      return (await _poser(serveur as SaisieServeur, s.ligneId, s.quantite, auteurServeur: s.origine == OrigineSaisie.versement), s.quantite);
+    }
+    final finale = r.quantiteFinale;
+    if (r.reponse.estOk && finale != null && s.version == version) s.quantite = finale;
+    return (r.reponse, s.quantite);
   }
 
   Future<ReponseEnvoi> _poser(SaisieServeur serveur, int ligneId, int quantite, {bool auteurServeur = false}) async {
@@ -545,7 +621,10 @@ class SaisieQueue extends ChangeNotifier {
     _envoiGroupe = f;
     notifyListeners();
     try {
-      return await f;
+      final bilan = await f;
+      // 5.3.0 : envoi DEMANDÉ (« Envoyer », reprise d'un envoi demandé) : les commentaires en attente partent aussi.
+      if (!seulementAuto) await rejouerCommentaires();
+      return bilan;
     } finally {
       _envoiGroupe = null;
       notifyListeners();
@@ -652,6 +731,8 @@ class SaisieQueue extends ChangeNotifier {
   Future<void> relancer() async {
     if (_envoiGroupe != null) return;
     await load();
+    // 5.3.0 : commentaires en attente (mode Direct), sans rien changer à l'envoi des quantités.
+    if (modeDirect()) await rejouerCommentaires();
     final reprise = _envoiARependre;
     if (reprise != null && !_sessionExpiree && _serveur() != null) {
       final b = await envoyer(inventaireId: reprise.isEmpty ? null : reprise);

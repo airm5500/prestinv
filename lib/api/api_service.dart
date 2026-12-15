@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:isolate';
 import 'package:http/http.dart' as http;
+import 'package:prestinv/inventaire/commentaires.dart';
 import 'package:prestinv/models/inventory.dart';
 import 'package:prestinv/models/product.dart';
 import 'package:prestinv/models/rayon.dart';
@@ -31,7 +32,7 @@ class ApiLoadException implements Exception {
   String toString() => message;
 }
 
-class ApiService implements SaisieServeur {
+class ApiService implements SaisieServeur, CommentaireServeur, ServeurCumul {
   final String baseUrl;
   final String? sessionCookie;
 
@@ -325,6 +326,7 @@ class ApiService implements SaisieServeur {
   /// serveurs reconnus récents.
   static void oublierRoutesAbsentes() {
     _sansRouteSession.clear();
+    _cumulServeur.clear();
     _routesAbsentes.clear();
     _routesPresentes.clear();
     _serveursRecents.clear();
@@ -667,6 +669,211 @@ class ApiService implements SaisieServeur {
       }
     } catch (_) {}
     return null;
+  }
+
+  // --- 5.3.0 : COMMENTAIRE PAR LIGNE D'INVENTAIRE (serveur V8.5.9, transmission du 15/12) ---
+
+  /// `POST v1/inventaire/ligne/commentaire` {lg_INVENTAIRE_FAMILLE_ID, str_COMMENTAIRE} → 200 {success:true,
+  /// str_COMMENTAIRE:<texte ENREGISTRÉ>} ; 404 JSON ligne inconnue ; 409 inventaire clôturé ; 401 session. Une
+  /// réponse qui n'est pas celle de Prestige (page HTML, redirection, JSON sans `success`) n'est jamais un succès :
+  /// le commentaire reste en attente. 404 sans JSON : route absente (serveur ancien) — sauf Prestige non déployé
+  /// (redéploiement), qui garde le commentaire en attente. Le TEXTE n'est jamais journalisé ni repris dans un
+  /// message. Ne lève jamais.
+  @override
+  Future<ReponseCommentaire> poserCommentaire(int ligneId, String texte) async {
+    const route = 'POST inventaire/ligne/commentaire';
+    const attente = 'Commentaire gardé sur l\'appareil : il partira avec les saisies.';
+    final url = Uri.parse('$baseUrl/api/v1/inventaire/ligne/commentaire');
+    try {
+      final r = await _httpPost(url, jsonEncode({'lg_INVENTAIRE_FAMILLE_ID': '$ligneId', 'str_COMMENTAIRE': texte}))
+          .timeout(const Duration(seconds: 15));
+      final code = r.statusCode;
+      if (estRedirection(r)) {
+        _nonReconnue(r, route);
+        return const ReponseCommentaire(IssueCommentaire.enAttente, message: 'Réponse non reconnue du serveur. $attente');
+      }
+      if (horlogeBloquee(r) case final m?) {
+        journal('$route : refusé (423, heure du serveur fausse) — commentaire gardé en attente');
+        return ReponseCommentaire(IssueCommentaire.enAttente, message: m);
+      }
+      final data = estPageHtml(r) ? null : _json(r);
+      final message = data is Map ? '${data['errors'] ?? data['message'] ?? data['msg'] ?? ''}'.trim() : '';
+      if (code == 404 || code == 405) {
+        if (data is Map) {
+          return ReponseCommentaire(IssueCommentaire.ligneInconnue,
+              message: message.isEmpty ? 'Cette ligne d\'inventaire n\'existe plus : commentaire non enregistré.' : message);
+        }
+        if (!await _prestigeDeploye()) return const ReponseCommentaire(IssueCommentaire.enAttente, message: '$messageIndisponible $attente');
+        journal('$route : route absente (serveur sans commentaire de ligne)');
+        return const ReponseCommentaire(IssueCommentaire.routeAbsente,
+            message: 'Ce serveur Prestige ne gère pas encore les commentaires de ligne (mise à jour du serveur nécessaire).');
+      }
+      if (serveurIndisponible(r)) return const ReponseCommentaire(IssueCommentaire.enAttente, message: '$messageIndisponible $attente');
+      if (reponseTransitoire(code) || code >= 500) {
+        return ReponseCommentaire(IssueCommentaire.enAttente, message: 'Erreur du serveur (code $code). $attente');
+      }
+      if (code == 409) {
+        return ReponseCommentaire(IssueCommentaire.cloture,
+            message: message.isEmpty ? 'Inventaire clôturé sur le serveur : le commentaire n\'a pas été enregistré.' : message);
+      }
+      if (code == 401 || code == 403) {
+        return const ReponseCommentaire(IssueCommentaire.session, message: 'Session expirée : reconnectez-vous. $attente');
+      }
+      if (code >= 400) {
+        if (data is! Map) {
+          _nonReconnue(r, route);
+          return const ReponseCommentaire(IssueCommentaire.enAttente, message: 'Réponse non reconnue du serveur. $attente');
+        }
+        return ReponseCommentaire(IssueCommentaire.refus, message: message.isEmpty ? 'Commentaire refusé par le serveur (code $code).' : message);
+      }
+      if (data is! Map || !data.containsKey('success')) {
+        _nonReconnue(r, route);
+        return const ReponseCommentaire(IssueCommentaire.enAttente, message: 'Réponse non reconnue du serveur. $attente');
+      }
+      if (_vrai(data['success'])) {
+        final enregistre = data['str_COMMENTAIRE'];
+        if (enregistre is! String && enregistre != null) {
+          _nonReconnue(r, route);
+          return const ReponseCommentaire(IssueCommentaire.enAttente, message: 'Réponse non reconnue du serveur. $attente');
+        }
+        return ReponseCommentaire(IssueCommentaire.enregistre, texte: enregistre as String? ?? '');
+      }
+      if (message.toLowerCase().contains('connecter')) {
+        return const ReponseCommentaire(IssueCommentaire.session, message: 'Session expirée : reconnectez-vous. $attente');
+      }
+      return ReponseCommentaire(IssueCommentaire.refus, message: message.isEmpty ? 'Commentaire refusé par le serveur.' : message);
+    } on TimeoutException {
+      return const ReponseCommentaire(IssueCommentaire.enAttente, message: 'Le serveur met trop de temps à répondre. $attente');
+    } catch (e) {
+      if (estCertificatRefuse(e)) return const ReponseCommentaire(IssueCommentaire.enAttente, message: messageCertificat);
+      return const ReponseCommentaire(IssueCommentaire.enAttente, message: '$messageInjoignable $attente');
+    }
+  }
+
+  /// Nombre de lignes par page lue par [lignesCommentees].
+  static const lignesCommenteesParPage = 500;
+
+  /// Filtre « Commentées » : `GET v1/inventaire/detail?lg_INVENTAIRE_ID=…&str_TYPE=COMMENTE&start=…&limit=…` (même
+  /// pagination que les autres filtres de l'écran web) → {total, results:[{lg_INVENTAIRE_FAMILLE_ID,
+  /// str_COMMENTAIRE…}]}. Rend ligne → texte du serveur. Lève [ApiLoadException] (route absente : type refus).
+  /// Appelé SEULEMENT quand l'utilisateur choisit ce filtre (aucune requête de plus pendant le comptage).
+  Future<Map<int, String>> lignesCommentees(String inventaireId) async {
+    final lignes = <int, String>{};
+    for (var debut = 0, tour = 0; tour < 40; tour++) {
+      final url = Uri.parse('$baseUrl/api/v1/inventaire/detail').replace(queryParameters: {
+        'lg_INVENTAIRE_ID': inventaireId,
+        'str_TYPE': 'COMMENTE',
+        'search_value': '',
+        'start': '$debut',
+        'limit': '$lignesCommenteesParPage',
+      });
+      final dynamic data;
+      try {
+        data = await _loadJson('lignes commentées', url);
+      } on ApiLoadException catch (e) {
+        // 404 sans réponse de Prestige : route absente (serveur ancien) si Prestige répond, sinon redéploiement.
+        if (e.reseau && e.message.startsWith('Serveur indisponible') && await _prestigeDeploye()) {
+          throw const ApiLoadException('Ce serveur Prestige ne gère pas encore les commentaires de ligne (mise à jour du serveur nécessaire).');
+        }
+        rethrow;
+      }
+      if (data is! Map || data['results'] is! List) {
+        throw const ApiLoadException('Réponse illisible du serveur pour les lignes commentées.', TypeErreurChargement.donnees);
+      }
+      final page = data['results'] as List;
+      for (final e in page) {
+        if (e is! Map) continue;
+        final id = int.tryParse('${e['lg_INVENTAIRE_FAMILLE_ID'] ?? ''}');
+        final t = Product.commentaireDe(e);
+        if (id != null && t != null && t.trim().isNotEmpty) lignes[id] = t;
+      }
+      final total = (data['total'] as num?)?.toInt() ?? 0;
+      debut += page.length;
+      if (page.isEmpty || debut >= total) break;
+    }
+    return lignes;
+  }
+
+  // --- 5.3.0 : DEMANDE 82 A — CUMUL FAIT PAR LE SERVEUR (mode « ajouter » + clé) ---
+
+  /// Serveurs dont la réponse de connexion annonce `capacites.cumulServeur: true` (demande 82 A livrée).
+  static final Set<String> _cumulServeur = {};
+
+  /// Après la connexion : ce serveur fait-il l'addition lui-même ?
+  static void noterCumulServeur(String baseUrl, bool annonce) {
+    if (annonce) {
+      _cumulServeur.add(baseUrl);
+    } else {
+      _cumulServeur.remove(baseUrl);
+    }
+  }
+
+  @override
+  bool get cumulServeur => _cumulServeur.contains(baseUrl);
+
+  /// `POST v1/inventaire/ligne/quantite` {lg_INVENTAIRE_FAMILLE_ID, int_NUMBER:<saisie>, mode:"ajouter", cle} : le
+  /// serveur additionne dans UNE instruction (deux terminaux s'additionnent) ; même clé renvoyée = même réponse
+  /// (`dejaTraite`), sans seconde addition. Réponse {success:1, id, ajoute, dejaTraite, quantite?} (`quantite` :
+  /// seulement avec le droit de voir le déjà compté). Mode inconnu (400 MODE_INVALIDE) ou route absente : le
+  /// serveur n'a pas la demande 82 → [ResultatAjout.nonGere] (l'appelant envoie le total, comme avant) et le
+  /// serveur est oublié. Ne lève jamais.
+  @override
+  Future<ResultatAjout> ajouterQuantite(int ligneId, int saisie, String cle) async {
+    const route = 'POST inventaire/ligne/quantite (ajouter)';
+    final url = Uri.parse('$baseUrl/api/v1/inventaire/ligne/quantite');
+    try {
+      final r = await _httpPost(url, jsonEncode({'lg_INVENTAIRE_FAMILLE_ID': '$ligneId', 'int_NUMBER': saisie, 'mode': 'ajouter', 'cle': cle}))
+          .timeout(const Duration(seconds: 15));
+      final code = r.statusCode;
+      final data = estPageHtml(r) ? null : _json(r);
+      if (code == 400 && data is Map && '${data['code'] ?? ''}' == 'MODE_INVALIDE') {
+        _cumulServeur.remove(baseUrl);
+        return const ResultatAjout(ReponseEnvoi.ok, nonGere: true);
+      }
+      if ((code == 404 || code == 405) && data is! Map) {
+        if (!await _prestigeDeploye()) return const ResultatAjout(ReponseEnvoi(ResultatEnvoi.reseau, messageIndisponible));
+        _cumulServeur.remove(baseUrl);
+        return const ResultatAjout(ReponseEnvoi.ok, nonGere: true);
+      }
+      if (estRedirection(r)) return ResultatAjout(_nonReconnue(r, route));
+      final horloge = horlogeBloquee(r);
+      if (horloge != null) return ResultatAjout(_horloge(horloge, route));
+      if (serveurIndisponible(r)) return const ResultatAjout(ReponseEnvoi(ResultatEnvoi.reseau, messageIndisponible));
+      if (reponseTransitoire(code)) return ResultatAjout(ReponseEnvoi(ResultatEnvoi.reseau, messageTransitoire(code)));
+      if (code == 401 || code == 403) return ResultatAjout(ReponseEnvoi(ResultatEnvoi.session, 'Session expirée ou accès refusé (code $code).'));
+      if (code >= 500) return ResultatAjout(ReponseEnvoi(ResultatEnvoi.erreurServeur, 'Erreur du serveur (code $code).'));
+      if (data is! Map || !data.containsKey('success')) return ResultatAjout(_nonReconnue(r, route));
+      if (code >= 400) return ResultatAjout(ReponseEnvoi(ResultatEnvoi.refus, _refusSaisie(r)));
+      if (_vrai(data['success'])) {
+        final q = data['quantite'];
+        return ResultatAjout(ReponseEnvoi.ok, quantiteFinale: q is num ? q.toInt() : null, dejaTraite: data['dejaTraite'] == true);
+      }
+      final message = '${data['errors'] ?? data['message'] ?? data['msg'] ?? 'Quantité refusée.'}';
+      if (message.toLowerCase().contains('connecter')) return ResultatAjout(ReponseEnvoi(ResultatEnvoi.session, message));
+      if ('${data['code'] ?? ''}' == 'INVENTAIRE_CLOTURE') {
+        return const ResultatAjout(ReponseEnvoi(ResultatEnvoi.refus, 'Inventaire clôturé sur le serveur : quantité non enregistrée.'));
+      }
+      return ResultatAjout(ReponseEnvoi(ResultatEnvoi.refus, message));
+    } on TimeoutException {
+      return const ResultatAjout(ReponseEnvoi(ResultatEnvoi.reseau, 'Le serveur met trop de temps à répondre.'));
+    } catch (e) {
+      if (estCertificatRefuse(e)) return const ResultatAjout(ReponseEnvoi(ResultatEnvoi.reseau, messageCertificat));
+      if (_estErreurReseau(e)) return const ResultatAjout(ReponseEnvoi(ResultatEnvoi.reseau, messageInjoignable));
+      return ResultatAjout(ReponseEnvoi(ResultatEnvoi.reseau, 'Envoi impossible : $e'));
+    }
+  }
+
+  /// Demande 82 C : `GET v1/user/droits` → `droitsInventaire` (même forme que `droits` de la connexion), relu à
+  /// l'ouverture d'un inventaire SEULEMENT sur un serveur qui annonce la demande 82 ([cumulServeur]) : un
+  /// changement du paramètre de cumul est vu sans reconnexion. null : absent, illisible ou en échec (rien ne change).
+  Future<Object?> relireDroitsInventaire() async {
+    if (!cumulServeur) return null;
+    try {
+      final d = await _loadJson('droits', Uri.parse('$baseUrl/api/v1/user/droits'), delai: const Duration(seconds: 8));
+      return d is Map ? d['droitsInventaire'] : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   // --- EMPLACEMENTS DE L'OFFICINE (création d'un inventaire depuis la collecte, 4.14.1) ---

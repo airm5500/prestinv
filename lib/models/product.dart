@@ -49,6 +49,11 @@ class Product {
   final String? auteurLogin;
   final String? auteurNom;
 
+  /// 5.3.0 — commentaire de la ligne (`str_COMMENTAIRE`, retour du pharmacien du 13/12, serveur V8.5.9) : texte
+  /// ENREGISTRÉ par le serveur (jamais celui saisi), vide = pas de commentaire. null = champ ABSENT de la ligne
+  /// (serveur ancien, ou route de lecture sans le champ — demande 85) : l'icône « note » est masquée.
+  String? commentaire;
+
   /// Nom à afficher (« compté par … ») : nom complet, sinon identifiant ; null si inconnu.
   String? get auteur {
     final n = (auteurNom ?? '').trim();
@@ -91,6 +96,7 @@ class Product {
     this.locationLabel,
     this.auteurLogin,
     this.auteurNom,
+    this.commentaire,
   });
 
   factory Product.fromJson(Map<String, dynamic> json) {
@@ -107,7 +113,20 @@ class Product {
       locationLabel: json['locationLabel']?.toString(),
       auteurLogin: json['auteurLogin'] is String ? json['auteurLogin'] as String : null,
       auteurNom: json['auteurNom'] is String ? json['auteurNom'] as String : null,
+      commentaire: commentaireDe(json),
     );
+  }
+
+  /// 5.3.0 — commentaire d'une ligne, lu de façon tolérante : `str_COMMENTAIRE` (route `v1/inventaire/detail`),
+  /// `commentaire` / `strCOMMENTAIRE` (forme que prendrait le champ ajouté aux routes `ws/inventaires/details*`,
+  /// demande 85). Champ absent : null (icône masquée) ; présent mais null : « » (pas de commentaire).
+  static String? commentaireDe(Map json) {
+    for (final cle in const ['str_COMMENTAIRE', 'commentaire', 'strCOMMENTAIRE', 'strCommentaire']) {
+      if (!json.containsKey(cle)) continue;
+      final v = json[cle];
+      return v is String ? v : '';
+    }
+    return null;
   }
 
   /// 5.1.0 (demande 75) : champ ABSENT → null (non communiqué) ; champ présent mais null ou illisible → 0,
@@ -133,6 +152,7 @@ class Product {
       'locationLabel': locationLabel,
       if (auteurLogin != null) 'auteurLogin': auteurLogin,
       if (auteurNom != null) 'auteurNom': auteurNom,
+      if (commentaire != null) 'str_COMMENTAIRE': commentaire,
     };
   }
 }
