@@ -168,8 +168,10 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
     // 5.1.0 : colonnes dont la quantité n'est pas communiquée par le serveur : retirées.
     final col = ColonnesQuantites.pour(tous ?? const <Product>[]);
     final theoCol = (tous ?? const <Product>[]).every((p) => p.stockTheoriqueConnu);
-    // 5.3.0 : colonne « Note » (tablette) seulement si le serveur donne le commentaire des lignes.
-    final noteCol = q != null && (tous ?? const <Product>[]).any((p) => q!.commentaires.disponible(widget.inventoryId, p));
+    // 5.3.0 : colonne « Note » (tablette) seulement si le serveur donne le commentaire des lignes ; 5.3.1 : ou s'il
+    // annonce la capacité `commentaireLigne` (lue une fois, pas pour chaque ligne).
+    final noteCol = q != null &&
+        (q.commentaires.capaciteServeur || (tous ?? const <Product>[]).any((p) => q!.commentaires.disponibleSurLigne(widget.inventoryId, p)));
     Widget corps;
     if (_erreur != null) {
       corps = NvErreur(_erreur!, onRetry: _charger);

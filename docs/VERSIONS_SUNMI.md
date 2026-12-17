@@ -12,7 +12,13 @@ minimum_sunmi: 4.8.5+4
 |---|---|---|---|
 | 4.8.5 | 4 | à compléter | dernière version publiée connue |
 
-Version en préparation (pas encore publiée) : **5.3.0+31** (`pubspec.yaml`) : commentaire par ligne d'inventaire
+Version en préparation (pas encore publiée) : **5.3.1+32** (`pubspec.yaml`) : commentaire de ligne — emojis retirés
+à la saisie et avant l'envoi (base du serveur en utf8 sur 3 octets), refus 400 du serveur affiché sur la ligne comme
+le 409 (ancien commentaire gardé, file non bloquée), jamais d'effacement par erreur, icône « note » dès l'ouverture si
+le serveur annonce `capacites.commentaireLigne` ; demande 83 livrée (« demande 85 » côté serveur ; voir
+`docs/NOTE_VERSION_5.3.1.md`).
+
+Avant : **5.3.0+31** : commentaire par ligne d'inventaire
 (icône « note » sur les lignes et sur la fiche du produit scanné, feuille du bas « n / 255 », filtre « Commentées »,
 même file que les quantités, lecture seule sur un inventaire clôturé ; serveur V8.5.9) ; « Ajouter » fait par le
 serveur quand il l'annonce (demande 82 A, repli sur le total) ; demande serveur 83 (voir `docs/NOTE_VERSION_5.3.0.md`).

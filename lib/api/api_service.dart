@@ -327,6 +327,7 @@ class ApiService implements SaisieServeur, CommentaireServeur, ServeurCumul {
   static void oublierRoutesAbsentes() {
     _sansRouteSession.clear();
     _cumulServeur.clear();
+    _commentaireLigne.clear();
     _routesAbsentes.clear();
     _routesPresentes.clear();
     _serveursRecents.clear();
@@ -719,6 +720,12 @@ class ApiService implements SaisieServeur, CommentaireServeur, ServeurCumul {
       if (code == 401 || code == 403) {
         return const ReponseCommentaire(IssueCommentaire.session, message: 'Session expirée : reconnectez-vous. $attente');
       }
+      // 5.3.1 (demande 83, « demande 85 » du serveur) : 400 = texte fait d'emojis seuls, refusé ; le commentaire
+      // existant est gardé par le serveur. Traité comme le 409 : message sur la ligne, les autres envois continuent.
+      if (code == 400 && data is Map) {
+        journal('$route : refusé (400, emojis ou symboles non acceptés)');
+        return ReponseCommentaire(IssueCommentaire.refus, message: message.isEmpty ? EmojisCommentaire.messageRefus : message);
+      }
       if (code >= 400) {
         if (data is! Map) {
           _nonReconnue(r, route);
@@ -810,6 +817,22 @@ class ApiService implements SaisieServeur, CommentaireServeur, ServeurCumul {
 
   @override
   bool get cumulServeur => _cumulServeur.contains(baseUrl);
+
+  /// 5.3.1 — Serveurs dont la réponse de connexion annonce `capacites.commentaireLigne: true` (demande 83 livrée,
+  /// « demande 85 » côté serveur) : l'icône « note » s'affiche dès l'ouverture.
+  static final Set<String> _commentaireLigne = {};
+
+  /// Après la connexion : ce serveur annonce-t-il les commentaires de ligne ?
+  static void noterCommentaireLigne(String baseUrl, bool annonce) {
+    if (annonce) {
+      _commentaireLigne.add(baseUrl);
+    } else {
+      _commentaireLigne.remove(baseUrl);
+    }
+  }
+
+  @override
+  bool get commentaireLigne => _commentaireLigne.contains(baseUrl);
 
   /// `POST v1/inventaire/ligne/quantite` {lg_INVENTAIRE_FAMILLE_ID, int_NUMBER:<saisie>, mode:"ajouter", cle} : le
   /// serveur additionne dans UNE instruction (deux terminaux s'additionnent) ; même clé renvoyée = même réponse

@@ -87,6 +87,8 @@ class AuthProvider with ChangeNotifier {
           // 5.3.0 (demande 82 A) : `capacites.cumulServeur` → « Ajouter » fait par le serveur (mode ajouter + clé).
           final capacites = responseData['capacites'];
           ApiService.noterCumulServeur(appConfig.currentApiUrl, capacites is Map && capacites['cumulServeur'] == true);
+          // 5.3.1 (demande 83, « demande 85 » du serveur) : `capacites.commentaireLigne` → icône « note » dès l'ouverture.
+          ApiService.noterCommentaireLigne(appConfig.currentApiUrl, capacites is Map && capacites['commentaireLigne'] == true);
           _parseAndSetCookie(response);
 
           // « Rester connecté » : identifiant dans les préférences, mot de passe dans le stockage

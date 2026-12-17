@@ -10,6 +10,9 @@
 //    « n / 255 », « Enregistrer » et « Effacer le commentaire » ; pas de fenêtre de confirmation : « ✓ Enregistré »
 //    dans le bouton, puis la feuille se ferme. Inventaire clôturé : lecture seule.
 // Aucune requête tant que l'icône n'est pas touchée ; le texte n'est jamais journalisé.
+// 5.3.1 (demande 83, « demande 85 » côté serveur) : [FiltreEmojis] retire les emojis à la saisie (la base de
+// Prestige ne les stocke pas) ; « Émojis non acceptés » discret sous le champ ; refus (400) sur la ligne avec le
+// commentaire du serveur gardé, affiché dessous.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:prestinv/inventaire/commentaires.dart';
@@ -24,6 +27,62 @@ SaisieQueue? _file(BuildContext context) {
     return Provider.of<SaisieQueue>(context, listen: false);
   } catch (_) {
     return SaisieQueue.instance;
+  }
+}
+
+/// 5.3.1 — Retire à la saisie (frappe, collage, dictée) les caractères que Prestige ne stocke pas
+/// ([EmojisCommentaire.retire] : hors BMP, U+200D, U+FE00 à U+FE0F, U+20E3). Placé AVANT la limite de 255 : le
+/// compteur compte le texte filtré. Ajout fait d'emojis seuls : rien ne change (ni le texte, ni la sélection).
+/// [retire] est appelé à chaque caractère retiré, [normal] à chaque modification sans rien retirer.
+class FiltreEmojis extends TextInputFormatter {
+  final VoidCallback? retire;
+  final VoidCallback? normal;
+  FiltreEmojis({this.retire, this.normal});
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final t = newValue.text;
+    if (!EmojisCommentaire.contient(t)) {
+      if (t != oldValue.text) normal?.call();
+      return newValue;
+    }
+    retire?.call();
+    // Partie ajoutée par cette modification (préfixe et suffixe communs avec l'ancien texte écartés).
+    final ancien = oldValue.text;
+    var debut = 0;
+    while (debut < ancien.length && debut < t.length && ancien.codeUnitAt(debut) == t.codeUnitAt(debut)) {
+      debut++;
+    }
+    var fin = 0;
+    while (fin < ancien.length - debut && fin < t.length - debut && ancien.codeUnitAt(ancien.length - 1 - fin) == t.codeUnitAt(t.length - 1 - fin)) {
+      fin++;
+    }
+    final ajout = t.substring(debut, t.length - fin);
+    if (ajout.isNotEmpty && EmojisCommentaire.retirer(ajout).isEmpty && !EmojisCommentaire.contient(ancien)) return oldValue;
+    // Texte filtré ; sélection et composition recalées sur les unités retirées avant chaque position.
+    final buf = StringBuffer();
+    final position = List<int>.filled(t.length + 1, 0);
+    var i = 0;
+    while (i < t.length) {
+      final u = t.codeUnitAt(i);
+      final paire = u >= 0xD800 && u <= 0xDBFF && i + 1 < t.length && t.codeUnitAt(i + 1) >= 0xDC00 && t.codeUnitAt(i + 1) <= 0xDFFF;
+      final n = paire ? 2 : 1;
+      final r = paire ? 0x10000 + ((u - 0xD800) << 10) + (t.codeUnitAt(i + 1) - 0xDC00) : u;
+      for (var j = 0; j < n; j++) {
+        position[i + j] = buf.length;
+      }
+      if (!EmojisCommentaire.retire(r)) buf.write(t.substring(i, i + n));
+      i += n;
+    }
+    position[t.length] = buf.length;
+    int recale(int o) => o < 0 ? o : position[o.clamp(0, t.length)];
+    final sel = newValue.selection;
+    final comp = newValue.composing;
+    return TextEditingValue(
+      text: buf.toString(),
+      selection: sel.isValid ? sel.copyWith(baseOffset: recale(sel.baseOffset), extentOffset: recale(sel.extentOffset)) : sel,
+      composing: comp.isValid ? TextRange(start: recale(comp.start), end: recale(comp.end)) : TextRange.empty,
+    );
   }
 }
 
@@ -120,19 +179,36 @@ class ApercuCommentaire extends StatelessWidget {
             : attente
                 ? (texte.isEmpty ? 'Commentaire en attente d\'envoi' : '$texte · modification en attente d\'envoi', nv.attente.fg)
                 : (texte, nv.gris);
+        final rangee = Row(children: [
+          Icon(erreur != null ? Icons.error_outline : Icons.notes, size: 14, color: couleur),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(ligne,
+                key: ValueKey('nv-apercu-commentaire-${product.id}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                strutStyle: const StrutStyle(fontSize: 12.5, height: 1.4, forceStrutHeight: true),
+                style: TextStyle(fontSize: 12.5, height: 1.4, color: couleur, fontStyle: erreur == null ? FontStyle.italic : FontStyle.normal, fontWeight: erreur == null ? FontWeight.w500 : FontWeight.w700)),
+          ),
+        ]);
+        // 5.3.1 : refus (400, 409…) et commentaire du serveur gardé : il reste affiché sous le message.
+        if (erreur == null || texte.isEmpty) return Padding(padding: const EdgeInsets.only(top: 2), child: rangee);
         return Padding(
           padding: const EdgeInsets.only(top: 2),
-          child: Row(children: [
-            Icon(erreur != null ? Icons.error_outline : Icons.notes, size: 14, color: couleur),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Text(ligne,
-                  key: ValueKey('nv-apercu-commentaire-${product.id}'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  strutStyle: const StrutStyle(fontSize: 12.5, height: 1.4, forceStrutHeight: true),
-                  style: TextStyle(fontSize: 12.5, height: 1.4, color: couleur, fontStyle: erreur == null ? FontStyle.italic : FontStyle.normal, fontWeight: erreur == null ? FontWeight.w500 : FontWeight.w700)),
-            ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            rangee,
+            Row(children: [
+              Icon(Icons.notes, size: 14, color: nv.gris),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(texte,
+                    key: ValueKey('nv-apercu-commentaire-garde-${product.id}'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    strutStyle: const StrutStyle(fontSize: 12.5, height: 1.4, forceStrutHeight: true),
+                    style: TextStyle(fontSize: 12.5, height: 1.4, color: nv.gris, fontStyle: FontStyle.italic, fontWeight: FontWeight.w500)),
+              ),
+            ]),
           ]),
         );
       },
@@ -176,6 +252,17 @@ class _FeuilleCommentaireState extends State<FeuilleCommentaire> {
   String? _fait;
   String? _erreur;
 
+  /// 5.3.1 — Des emojis viennent d'être retirés de la saisie (indication discrète sous le champ).
+  bool _emojisRetires = false;
+  late final FiltreEmojis _filtre = FiltreEmojis(
+    retire: () {
+      if (!_emojisRetires && mounted) setState(() => _emojisRetires = true);
+    },
+    normal: () {
+      if (_emojisRetires && mounted) setState(() => _emojisRetires = false);
+    },
+  );
+
   FileCommentaires get _fc => widget.file.commentaires;
 
   @override
@@ -184,7 +271,9 @@ class _FeuilleCommentaireState extends State<FeuilleCommentaire> {
     final inv = widget.inventoryId, p = widget.product;
     _lectureSeule = widget.file.inventaireCloture(inv);
     // Lecture seule : le texte du serveur. Sinon la saisie en attente, à défaut le texte du serveur.
-    final initial = (_lectureSeule ? null : _fc.enAttente(inv, p.id)) ?? _fc.texte(inv, p) ?? '';
+    var initial = (_lectureSeule ? null : _fc.enAttente(inv, p.id)) ?? _fc.texte(inv, p) ?? '';
+    // 5.3.1 : saisie en attente d'une version précédente : présentée sans emojis (ce qui partira).
+    if (!_lectureSeule) initial = EmojisCommentaire.retirer(initial);
     // Texte prérempli et PRÉSÉLECTIONNÉ : une frappe le remplace, une flèche le garde.
     _ctrl = TextEditingController(text: initial)..selection = TextSelection(baseOffset: 0, extentOffset: initial.length);
     _erreur = _fc.erreur(inv, p.id);
@@ -284,6 +373,8 @@ class _FeuilleCommentaireState extends State<FeuilleCommentaire> {
             maxLines: 5,
             maxLength: FileCommentaires.longueurMax,
             maxLengthEnforcement: MaxLengthEnforcement.enforced,
+            // 5.3.1 : avant la limite de 255 ajoutée par le champ (compteur juste sur le texte filtré).
+            inputFormatters: [_filtre],
             keyboardType: TextInputType.multiline,
             textCapitalization: TextCapitalization.sentences,
             decoration: InputDecoration(
@@ -295,6 +386,8 @@ class _FeuilleCommentaireState extends State<FeuilleCommentaire> {
               if (_erreur != null) setState(() => _erreur = null);
             },
           ),
+          if (_emojisRetires && !_lectureSeule)
+            Text('Émojis non acceptés', key: const ValueKey('nv-commentaire-emojis'), style: TextStyle(color: nv.gris, fontSize: 12.5, fontStyle: FontStyle.italic)),
           if (_erreur != null) ...[
             const SizedBox(height: 6),
             Text(_erreur!, key: const ValueKey('nv-commentaire-erreur'), style: TextStyle(color: nv.erreur.fg, fontWeight: FontWeight.w700, fontSize: 13.5)),

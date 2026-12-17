@@ -21,12 +21,54 @@
 //     concernée et n'arrête pas les autres.
 //  4. Le texte n'est JAMAIS écrit dans le journal de l'application (ni dans un message d'erreur).
 //  5. Le commentaire ne touche ni la quantité ni l'état « Compté » (rien n'est écrit dans la file des quantités).
+//
+// 5.3.1 — demande 83 livrée (le serveur l'appelle « demande 85 », numéro d'origine avant renumérotation ;
+// transmission docs/serveur/TRANSMISSION_MOBILE_2026-12-16_demande85-commentaire-ligne.md). La base de Prestige est
+// en utf8 sur 3 octets : le serveur retire les emojis (200) et répond 400 {success:false, errors:"Les émojis…"} à un
+// texte fait d'emojis seuls, en gardant le commentaire existant. Côté application :
+//  6. [EmojisCommentaire.retirer] : caractères hors BMP (emojis, drapeaux), liant U+200D, sélecteurs U+FE00 à
+//     U+FE0F et U+20E3 retirés à la saisie (formatter de la feuille) ET avant chaque envoi (file déjà enregistrée
+//     par une version précédente). Un texte non vide qui devient vide n'est JAMAIS envoyé (ce serait un
+//     effacement) : refus noté sur la ligne, le commentaire du serveur est gardé.
+//  7. Le 400 est traité comme le 409 : message du serveur (`errors`) sur la ligne, sans bloquer les autres envois.
+//  8. `capacites.commentaireLigne: true` à la connexion : l'icône « note » s'affiche même sur une ligne sans le
+//     champ (serveur ancien : rien ne change ; aucune requête de plus).
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:prestinv/models/product.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// 5.3.1 — Caractères que la base de Prestige (utf8 sur 3 octets) ne stocke pas : emojis et symboles hors BMP,
+/// et les caractères invisibles qui les composent. Les symboles du BMP (✓, ❤ sans sélecteur, « », —, n°, Œ, accents)
+/// restent.
+class EmojisCommentaire {
+  EmojisCommentaire._();
+
+  /// Message du serveur pour un texte fait d'emojis seuls (400), repris quand sa réponse n'en donne pas.
+  static const messageRefus = 'Les émojis et symboles spéciaux ne sont pas acceptés dans le commentaire.';
+
+  /// Message de l'application quand le texte, une fois les emojis retirés, serait vide : rien n'est envoyé.
+  static const messageVide = 'Les émojis et symboles spéciaux ne sont pas acceptés : commentaire non envoyé, '
+      'le commentaire précédent est gardé.';
+
+  /// Point de code retiré : hors BMP (> U+FFFF), demi-code isolé, liant U+200D, sélecteurs U+FE00 à U+FE0F, U+20E3.
+  static bool retire(int r) =>
+      r > 0xFFFF || (r >= 0xD800 && r <= 0xDFFF) || r == 0x200D || (r >= 0xFE00 && r <= 0xFE0F) || r == 0x20E3;
+
+  /// [texte] sans les caractères retirés (identique s'il n'y en a pas : le texte normal part tel quel).
+  static String retirer(String texte) {
+    if (!texte.runes.any(retire)) return texte;
+    return String.fromCharCodes(texte.runes.where((r) => !retire(r)));
+  }
+
+  /// Le texte contient au moins un caractère retiré.
+  static bool contient(String texte) => texte.runes.any(retire);
+
+  /// Texte NON vide qui deviendrait vide une fois filtré (emojis seuls) : à ne jamais envoyer.
+  static bool seuls(String texte) => texte.trim().isNotEmpty && retirer(texte).trim().isEmpty;
+}
 
 /// Issue de l'envoi d'un commentaire.
 enum IssueCommentaire {
@@ -48,7 +90,8 @@ enum IssueCommentaire {
   /// Serveur sans la route (ancien) : commentaires impossibles sur ce serveur.
   routeAbsente,
 
-  /// Autre refus métier du serveur (message du serveur).
+  /// Autre refus métier du serveur (message du serveur) ; 5.3.1 : 400 (emojis seuls) et texte d'emojis seuls jamais
+  /// envoyé ([EmojisCommentaire.seuls]). Le commentaire du serveur est gardé.
   refus,
 }
 
@@ -73,6 +116,9 @@ class ReponseCommentaire {
 abstract class CommentaireServeur {
   /// `POST v1/inventaire/ligne/commentaire`. Ne lève jamais : l'issue est classée.
   Future<ReponseCommentaire> poserCommentaire(int ligneId, String texte);
+
+  /// 5.3.1 — La connexion a annoncé `capacites.commentaireLigne: true`.
+  bool get commentaireLigne;
 }
 
 /// Commentaire saisi sur l'appareil, pas encore confirmé par le serveur.
@@ -111,6 +157,19 @@ class FileCommentaires extends ChangeNotifier {
   Future<int>? _rejeu;
 
   bool get charge => _charge;
+
+  /// 5.3.1 — Le serveur courant annonce `capacites.commentaireLigne` (posé par la file des saisies ; aucune
+  /// requête). Null ou faux : repli de la 5.3.0 (champ lu sur les lignes).
+  bool Function()? capacite;
+
+  /// Le serveur courant annonce la capacité `commentaireLigne`.
+  bool get capaciteServeur {
+    try {
+      return capacite?.call() ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<void> load() {
     if (_charge) return Future.value();
@@ -168,9 +227,13 @@ class FileCommentaires extends ChangeNotifier {
     return connus == null ? null : (connus[p.id] ?? '');
   }
 
-  /// L'icône « note » est montrée : le serveur a donné le champ pour cette ligne (ou l'inventaire), ou une saisie
-  /// / un refus existe déjà sur l'appareil. Serveur ancien sans le champ : masquée, rien ne change.
-  bool disponible(String inventaireId, Product p) {
+  /// L'icône « note » est montrée : le serveur annonce la capacité `commentaireLigne` (5.3.1), ou il a donné le
+  /// champ pour cette ligne (ou l'inventaire), ou une saisie / un refus existe déjà sur l'appareil. Serveur ancien
+  /// sans le champ ni la capacité : masquée, rien ne change.
+  bool disponible(String inventaireId, Product p) => disponibleSurLigne(inventaireId, p) || capaciteServeur;
+
+  /// [disponible] sans la capacité du serveur (ce que la ligne et l'appareil savent).
+  bool disponibleSurLigne(String inventaireId, Product p) {
     final k = cle(inventaireId, p.id);
     return texte(inventaireId, p) != null || _attente.containsKey(k) || _erreurs.containsKey(k);
   }
@@ -224,6 +287,9 @@ class FileCommentaires extends ChangeNotifier {
   }) async {
     await load();
     final k = cle(inventaireId, ligneId);
+    // 5.3.1 : emojis seuls → rien n'est écrit ni envoyé (pas d'effacement par erreur) ; le reste part sans emojis.
+    if (EmojisCommentaire.seuls(texte)) return const ReponseCommentaire(IssueCommentaire.refus, message: EmojisCommentaire.messageVide);
+    texte = EmojisCommentaire.retirer(texte);
     _attente[k] = AttenteCommentaire(inventaireId, ligneId, texte, DateTime.now());
     _erreurs.remove(k);
     await _ecrire();
@@ -245,7 +311,11 @@ class FileCommentaires extends ChangeNotifier {
     if (a == null) return const ReponseCommentaire(IssueCommentaire.enAttente);
     ReponseCommentaire r;
     try {
-      r = await serveur.poserCommentaire(a.ligneId, a.texte);
+      // 5.3.1 : même filtre qu'à la saisie, pour une file enregistrée par une version précédente. Emojis seuls :
+      // jamais envoyé — refus noté sur la ligne, le commentaire du serveur est gardé.
+      r = EmojisCommentaire.seuls(a.texte)
+          ? const ReponseCommentaire(IssueCommentaire.refus, message: EmojisCommentaire.messageVide)
+          : await serveur.poserCommentaire(a.ligneId, EmojisCommentaire.retirer(a.texte));
     } catch (_) {
       r = const ReponseCommentaire(IssueCommentaire.enAttente, message: 'Serveur injoignable : commentaire gardé sur l\'appareil.');
     }
@@ -278,7 +348,7 @@ class FileCommentaires extends ChangeNotifier {
     return r;
   }
 
-  /// Rejoue les commentaires en attente, dans l'ordre de saisie. Un refus (409, 404) est noté sur sa ligne et
+  /// Rejoue les commentaires en attente, dans l'ordre de saisie. Un refus (409, 404, 400) est noté sur sa ligne et
   /// n'arrête pas les autres ; serveur injoignable ou session expirée : arrêt (tout reste en attente).
   /// Renvoie le nombre de commentaires enregistrés. Un seul rejeu à la fois.
   Future<int> rejouer(CommentaireServeur serveur) {

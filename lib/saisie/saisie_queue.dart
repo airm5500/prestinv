@@ -103,7 +103,10 @@ class SaisieQueue extends ChangeNotifier {
 
   static const motifCloture = 'Inventaire clôturé ou supprimé sur le serveur : quantité non envoyée.';
 
-  SaisieQueue({required this.store, DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  SaisieQueue({required this.store, DateTime Function()? clock}) : _clock = clock ?? DateTime.now {
+    // 5.3.1 : capacité `commentaireLigne` du serveur courant (annoncée à la connexion ; aucune requête).
+    commentaires.capacite = () => serveurCommentaires()?.commentaireLigne ?? false;
+  }
 
   /// 5.3.0 — commentaires de ligne : MÊME FILE que les quantités (écrits sur l'appareil avant tout envoi, rejoués
   /// par la reprise automatique en mode Direct, par « Envoyer » et après la reconnexion), sans rien changer aux

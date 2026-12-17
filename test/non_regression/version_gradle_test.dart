@@ -51,12 +51,12 @@ void main() {
     test('l\'expression de Gradle appliquée au vrai pubspec.yaml donne la version attendue de l\'APK', () {
       final (nom, numero) = _versionApk(_expressionGradle(gradle), pubspec, {});
       expect('$nom+$numero', version);
-      expect('$nom+$numero', '5.3.0+31');
+      expect('$nom+$numero', '5.3.1+32');
     });
 
     test('local.properties périmé (4.10.0+36) : ignoré, la version vient de pubspec.yaml', () {
       final perime = {'flutter.versionName': '4.10.0', 'flutter.versionCode': '36'};
-      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.3.0', 31));
+      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.3.1', 32));
     });
 
     test('repli : pubspec.yaml absent ou sans « version: X.Y.Z+N » → valeurs de Flutter', () {
@@ -171,6 +171,17 @@ void main() {
       expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.3.0+31'));
       expect(_lire('docs/DEMANDE_SERVEUR_COMPTAGE.md'), contains('Demande 83'));
       expect(File('docs/serveur/TRANSMISSION_MOBILE_2026-12-15_commentaire-ligne-inventaire.md').existsSync(), isTrue);
+    });
+
+    test('note de version 5.3.1 (emojis, refus 400, capacité commentaireLigne ; « demande 85 » du serveur = demande 83)', () {
+      final n = _lire('docs/NOTE_VERSION_5.3.1.md');
+      for (final t in ['5.3.1+32', 'demande 85', 'demande 83', '400', '409', 'errors', 'TextInputFormatter', 'U+200D', 'U+FE00',
+        'U+20E3', '255', 'Émojis non acceptés', 'effacement', 'commentaireLigne', 'journal']) {
+        expect(n, contains(t), reason: t);
+      }
+      expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.3.1+32'));
+      expect(_lire('docs/DEMANDE_SERVEUR_COMPTAGE.md'), contains('« demande 85 »'));
+      expect(File('docs/serveur/TRANSMISSION_MOBILE_2026-12-16_demande85-commentaire-ligne.md').existsSync(), isTrue);
     });
   });
 }

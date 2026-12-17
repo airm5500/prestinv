@@ -814,3 +814,25 @@ Ajout rétrocompatible : un champ de plus dans des lignes JSON existantes ; les 
 - Compte sans `P_INVENTAIRE_VOIR_STOCK_THEORIQUE` / `P_INVENTAIRE_VOIR_DEJA_COMPTE` : `quantiteInitiale` /
   `quantiteSaisie` toujours masqués, `str_COMMENTAIRE` présent.
 - Nombre de requêtes SQL par page inchangé (le commentaire vient de la même ligne `t_inventaire_famille`).
+
+#### État au 17/12/2026 (lu par l'application 5.3.1) : livrée sous le nom « demande 85 »
+
+Le serveur appelle encore cette demande **« demande 85 »** (numéro d'origine, avant la renumérotation en 83 de nos
+documents) : sa « demande 85 » = notre **demande 83**. Livrée sur `PRES-/demande85-commentaire-ligne-inventaire`
+(transmission `886664ed`, 16/12), fusionnée dans `integration/recette-2026-10-29`. Transmission copiée telle quelle :
+`docs/serveur/TRANSMISSION_MOBILE_2026-12-16_demande85-commentaire-ligne.md`.
+
+| Point | Livré | Conforme |
+|---|---|---|
+| 1 — `str_COMMENTAIRE` dans les sept routes `ws/inventaires/details*` | oui (`""` sans commentaire, jamais `null`, jamais masqué par les droits, même requête SQL) | oui ; la clé `commentaire` n'est pas envoyée (l'application lit les deux) |
+| 2 — mêmes règles que l'écran web | oui (255 caractères, ligne commentée non comptée reste non comptée) | oui |
+| 3 — `capacites.commentaireLigne: true` à la connexion | oui (avec `cumulServeur` sur l'arbre combiné) | oui |
+
+Changement en plus, à l'écriture (`POST v1/inventaire/ligne/commentaire`) : base en utf8 sur 3 octets, donc texte avec
+emojis → 200, emojis retirés ; texte fait d'emojis seuls → 400 `{"success": false, "errors": "Les émojis et symboles
+spéciaux ne sont pas acceptés dans le commentaire."}`, commentaire existant gardé (avant : 500).
+
+Adaptations de l'application (5.3.1, `docs/NOTE_VERSION_5.3.1.md`) : 400 traité comme le 409 (message du serveur sur la
+ligne, ancien commentaire affiché, file non bloquée) ; emojis retirés à la saisie (`TextInputFormatter`) et avant
+l'envoi (file déjà enregistrée) ; un texte d'emojis seuls n'est jamais envoyé (pas d'effacement par erreur) ; capacité
+`commentaireLigne` → icône « note » dès l'ouverture, sans requête de plus.

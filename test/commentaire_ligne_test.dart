@@ -9,17 +9,26 @@
 //  - serveur ancien (champ absent) : icône masquée, aucune requête nouvelle ; filtre « Commentées » ;
 //  - même nombre d'appuis dans le parcours de comptage (saisie guidée et scan), petit et grand écran ;
 //  - le texte n'est jamais écrit dans le journal.
+// 5.3.1 — demande 83 livrée (« demande 85 » côté serveur ; transmission
+// docs/serveur/TRANSMISSION_MOBILE_2026-12-16_demande85-commentaire-ligne.md) : 400 sur un texte d'emojis seuls
+// (message du serveur sur la ligne, ancien commentaire gardé, file non bloquée), filtre des emojis à la saisie,
+// jamais d'effacement accidentel, capacité `commentaireLigne`.
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:prestinv/api/api_service.dart';
 import 'package:prestinv/config/app_config.dart';
 import 'package:prestinv/inventaire/commentaires.dart';
 import 'package:prestinv/models/inventory.dart';
 import 'package:prestinv/models/product.dart';
+import 'package:prestinv/ui/ecrans/commentaire_ligne.dart';
 import 'package:prestinv/ui/ecrans/recap_screen.dart';
 import 'package:prestinv/ui/ecrans/restants_screen.dart';
 import 'package:prestinv/ui/ecrans/saisie_guidee_screen.dart';
 import 'package:prestinv/ui/ecrans/scan_continu_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/banc_essai.dart';
 import 'helpers/douchette_essai.dart';
@@ -108,7 +117,7 @@ void main() {
       expect(r.issue, IssueCommentaire.enregistre);
       expect(r.texte, 'à recompter après le BL de demain');
       r = await api.poserCommentaire(p.id, '  lot périmé\nen réserve\r\n\t📦 ✓  ');
-      expect(r.texte, 'lot périmé en réserve 📦 ✓', reason: 'normalisé par le serveur : une ligne, emojis gardés');
+      expect(r.texte, 'lot périmé en réserve ✓', reason: 'normalisé par le serveur : une ligne ; 5.3.1 : emojis retirés, ✓ gardé');
       r = await api.poserCommentaire(p.id, 'é' * 300);
       expect(r.texte!.runes.length, 255, reason: 'coupé à 255 par le serveur');
       r = await api.poserCommentaire(p.id, '   ');
@@ -237,7 +246,7 @@ void main() {
       await taperNv(tester, '4', ok: false);
       await tester.pump();
 
-      // Saisie : feuille, clavier ouvert (focus), compteur, retours à la ligne et emoji.
+      // Saisie : feuille, clavier ouvert (focus), compteur, retours à la ligne et emoji (5.3.1 : retiré à la saisie).
       await tester.tap(icone(p.id));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('nv-feuille-commentaire')), findsOneWidget);
@@ -246,7 +255,7 @@ void main() {
       expect(find.text('0 / 255'), findsOneWidget);
       await tester.enterText(find.byKey(champ), 'lot périmé\nen réserve 📦');
       await tester.pump();
-      expect(find.text('${'lot périmé\nen réserve 📦'.characters.length} / 255'), findsOneWidget);
+      expect(find.text('${'lot périmé\nen réserve '.characters.length} / 255'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('nv-commentaire-enregistrer')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
@@ -254,7 +263,7 @@ void main() {
       await fermeture(tester);
       expect(find.byKey(const ValueKey('nv-feuille-commentaire')), findsNothing);
       expect(pleine(p.id), findsOneWidget);
-      expect(texteApercu(tester, p.id), 'lot périmé en réserve 📦', reason: 'texte RENVOYÉ par le serveur (une ligne)');
+      expect(texteApercu(tester, p.id), 'lot périmé en réserve', reason: 'texte RENVOYÉ par le serveur (une ligne)');
       expect(produitCourant(tester), nom, reason: 'aucun passage au produit suivant');
       expect(find.text('4'), findsWidgets, reason: 'la quantité tapée reste');
       expect(b.disque.saisies, isEmpty, reason: 'aucune quantité enregistrée ni validée');
@@ -263,7 +272,7 @@ void main() {
       await tester.tap(icone(p.id));
       await tester.pumpAndSettle();
       final ctrl = tester.widget<TextField>(find.byKey(champ)).controller!;
-      expect(ctrl.text, 'lot périmé en réserve 📦');
+      expect(ctrl.text, 'lot périmé en réserve');
       expect(ctrl.selection, TextSelection(baseOffset: 0, extentOffset: ctrl.text.length), reason: 'texte présélectionné');
       await tester.enterText(find.byKey(champ), 'à recompter après réception');
       await tester.tap(find.byKey(const ValueKey('nv-commentaire-enregistrer')));
@@ -488,6 +497,251 @@ void main() {
         debugPrint = ancien;
       }
       expect(lignes.where((l) => l.contains('SECRET')), isEmpty);
+    });
+  });
+
+  group('5.3.1 — emojis (base utf8 sur 3 octets) et capacité commentaireLigne', () {
+    const messageServeur = 'Les émojis et symboles spéciaux ne sont pas acceptés dans le commentaire.';
+
+    test('faux serveur réaliste : emojis retirés (200), emojis seuls → 400, commentaire existant gardé', () async {
+      final s = serveurCommentaires();
+      final b = await preparerBanc(serveur: s);
+      final api = apiDe(b);
+      final p = s.produits.first..commentaire = 'carton abîmé';
+      var r = await api.poserCommentaire(p.id, 'lot 📦 périmé ❤️ n° 1️⃣');
+      expect(r.issue, IssueCommentaire.enregistre);
+      expect(r.texte, 'lot périmé ❤ n° 1');
+      r = await api.poserCommentaire(p.id, '👨‍👩‍👧‍👦 🇫🇷 😀');
+      expect(r.issue, IssueCommentaire.refus);
+      expect(r.message, messageServeur, reason: 'champ `errors` du serveur');
+      expect(p.commentaire, 'lot périmé ❤ n° 1', reason: 'commentaire existant gardé par le serveur');
+      expect(s.refus400Emojis, 1);
+    });
+
+    test('400 sans `errors` : message français équivalent ; 400 page HTML : pas un refus de Prestige (gardé)', () async {
+      final s = serveurCommentaires();
+      final b = await preparerBanc(serveur: s);
+      final api = apiDe(b);
+      s.reponsesCommentaire[1] = http.Response(json.encode({'success': false}), 400);
+      final r = await api.poserCommentaire(1, 'x');
+      expect(r.issue, IssueCommentaire.refus);
+      expect(r.message, EmojisCommentaire.messageRefus);
+      s.reponsesCommentaire[1] = http.Response('<html>Bad Request</html>', 400, headers: {'content-type': 'text/html'});
+      expect((await api.poserCommentaire(1, 'x')).issue, IssueCommentaire.enAttente);
+    });
+
+    test('rejeu : 400 (emojis seuls, file d\'une version précédente) noté sur SA ligne, ancien commentaire gardé, les autres partent', () async {
+      final s = serveurCommentaires();
+      final b = await preparerBanc(serveur: s, mode: SendMode.direct);
+      final fc = b.queue.commentaires;
+      s.produits.firstWhere((p) => p.id == 3).commentaire = 'à recompter';
+      // File enregistrée par la 5.3.0 (avant le filtre) : un texte d'emojis seuls, un texte avec emojis.
+      SharedPreferences.setMockInitialValues({
+        FileCommentaires.clePreferences: json.encode({
+          'attente': [
+            {'inv': 'INV1', 'id': 2, 't': 'avant', 'le': '2026-12-16T08:00:00'},
+            {'inv': 'INV1', 'id': 3, 't': '😀👍🏽', 'le': '2026-12-16T08:01:00'},
+            {'inv': 'INV1', 'id': 4, 't': 'lot ✓ 📦 « réserve » — Œuf', 'le': '2026-12-16T08:02:00'},
+          ],
+        }),
+      });
+      fc.reinitialiser();
+      await b.queue.relancer();
+      expect(fc.nombreEnAttente, 0, reason: 'file non bloquée');
+      expect(fc.erreur('INV1', 3), isNotNull);
+      expect(fc.erreur('INV1', 2), isNull);
+      expect(fc.erreur('INV1', 4), isNull);
+      expect(s.produits.firstWhere((p) => p.id == 2).commentaire, 'avant');
+      expect(s.produits.firstWhere((p) => p.id == 4).commentaire, 'lot ✓ « réserve » — Œuf');
+      expect(s.produits.firstWhere((p) => p.id == 3).commentaire, 'à recompter', reason: 'jamais effacé');
+      expect(s.commentairesRecus.where((c) => c.$1 == 3), isEmpty, reason: 'emojis seuls : rien envoyé (pas d\'effacement)');
+      expect(s.commentairesRecus.map((c) => c.$2).any(EmojisCommentaire.contient), isFalse, reason: 'normalisé avant l\'envoi');
+    });
+
+    test('400 au rejeu (serveur plus strict que le filtre) : message du serveur sur la ligne, les autres continuent', () async {
+      final s = serveurCommentaires();
+      final b = await preparerBanc(serveur: s, mode: SendMode.direct);
+      final fc = b.queue.commentaires;
+      s.injoignable = true;
+      for (final id in [2, 3, 4]) {
+        await fc.enregistrer(inventaireId: 'INV1', ligneId: id, texte: 'note $id', serveur: b.queue.serveurCommentaires());
+      }
+      s.injoignable = false;
+      s.reponsesCommentaire[3] = http.Response.bytes(utf8.encode(json.encode({'success': false, 'errors': messageServeur})), 400,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+      await b.queue.relancer();
+      expect(fc.nombreEnAttente, 0);
+      expect(fc.erreur('INV1', 3), messageServeur);
+      expect(s.produits.firstWhere((p) => p.id == 2).commentaire, 'note 2');
+      expect(s.produits.firstWhere((p) => p.id == 4).commentaire, 'note 4');
+    });
+
+    test('pas d\'effacement accidentel : emojis seuls jamais écrits ni envoyés ; l\'effacement voulu (« ») part', () async {
+      final s = serveurCommentaires();
+      final b = await preparerBanc(serveur: s, mode: SendMode.direct);
+      final fc = b.queue.commentaires;
+      final p = s.produits.firstWhere((x) => x.id == 2)..commentaire = 'carton abîmé';
+      final r = await fc.enregistrer(inventaireId: 'INV1', ligneId: 2, texte: ' 🇫🇷\u200D\uFE0F\u20E3 ', serveur: b.queue.serveurCommentaires());
+      expect(r.issue, IssueCommentaire.refus);
+      expect(r.message, EmojisCommentaire.messageVide);
+      expect(fc.enAttente('INV1', 2), isNull);
+      expect(s.commentairesRecus, isEmpty);
+      expect(p.commentaire, 'carton abîmé');
+      // Effacement voulu (« Effacer le commentaire » envoie « ») : inchangé.
+      final e = await fc.enregistrer(inventaireId: 'INV1', ligneId: 2, texte: '', serveur: b.queue.serveurCommentaires());
+      expect(e.issue, IssueCommentaire.enregistre);
+      expect(p.commentaire, isNull);
+    });
+
+    test('EmojisCommentaire.retirer : texte normal identique, emojis retirés, symboles BMP gardés', () {
+      const normal = 'Lot périmé — « réserve » n° 12 ✓ ❤ Œuf àéèùç';
+      expect(identical(EmojisCommentaire.retirer(normal), normal), isTrue);
+      expect(EmojisCommentaire.retirer('a😀b'), 'ab');
+      expect(EmojisCommentaire.retirer('❤️'), '❤');
+      expect(EmojisCommentaire.retirer('1️⃣'), '1');
+      expect(EmojisCommentaire.retirer('👨‍👩‍👧‍👦🇫🇷👍🏽'), '');
+      expect(EmojisCommentaire.seuls('   '), isFalse, reason: 'vide : effacement voulu');
+      expect(EmojisCommentaire.seuls('😀 '), isTrue);
+      expect(EmojisCommentaire.seuls('😀 x'), isFalse);
+    });
+
+    group('formatter de la saisie (FiltreEmojis)', () {
+      TextEditingValue v(String t, [int? curseur]) => TextEditingValue(text: t, selection: TextSelection.collapsed(offset: curseur ?? t.length));
+      TextEditingValue saisir(String avant, String ajout, {FiltreEmojis? f}) =>
+          (f ?? FiltreEmojis()).formatEditUpdate(v(avant), v(avant + ajout));
+
+      test('emojis simples, composés, drapeaux, ton de peau : rien n\'est ajouté (texte et sélection inchangés)', () {
+        var retraits = 0;
+        final f = FiltreEmojis(retire: () => retraits++);
+        for (final e in ['😀', '👨‍👩‍👧‍👦', '🇫🇷', '👍🏽', '\u200D', '\uFE0F', '\u20E3', '😀😀 ']) {
+          final r = saisir('note', e, f: f);
+          expect(r.text, e == '😀😀 ' ? 'note ' : 'note', reason: 'saisie ${e.runes.map((x) => x.toRadixString(16)).join(' ')}');
+        }
+        expect(retraits, 8);
+        final r = saisir('note', '🇫🇷');
+        expect(r.selection, const TextSelection.collapsed(offset: 4));
+      });
+
+      test('❤️ → ❤, 1️⃣ → 1 ; accents, « », —, ✓, n°, Œ conservés ; curseur recalé', () {
+        expect(saisir('', '❤️').text, '❤');
+        expect(saisir('', '1️⃣').text, '1');
+        expect(saisir('', '1️⃣').selection, const TextSelection.collapsed(offset: 1));
+        const normal = 'àéèùçÉ « réserve » — ✓ n° 5 Œuf ❤';
+        expect(saisir('', normal).text, normal);
+        // Collage au milieu : « ab😀cd » collé entre « x » et « y » → « xabcdy », curseur après « d ».
+        final r = FiltreEmojis().formatEditUpdate(v('xy', 1), v('xab😀cdy', 7));
+        expect(r.text, 'xabcdy');
+        expect(r.selection, const TextSelection.collapsed(offset: 5));
+      });
+
+      test('texte présélectionné remplacé par un emoji : rien ne change (pas d\'effacement de la sélection)', () {
+        const avant = TextEditingValue(text: 'carton abîmé', selection: TextSelection(baseOffset: 0, extentOffset: 12));
+        final r = FiltreEmojis().formatEditUpdate(avant, const TextEditingValue(text: '😀', selection: TextSelection.collapsed(offset: 2)));
+        expect(r, avant);
+      });
+    });
+
+    testWidgets('feuille : emojis retirés à la saisie, « Émojis non acceptés », compteur juste, texte normal envoyé tel quel', (tester) async {
+      final s = serveurCommentaires();
+      final b = await guidee(tester, s);
+      final p = b.entry.currentProduct!;
+      await tester.tap(icone(p.id));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(champ), 'lot 😀 périmé ❤️ 1️⃣ 🇫🇷 « ok » — ✓');
+      await tester.pump();
+      final texte = tester.widget<TextField>(find.byKey(champ)).controller!.text;
+      expect(texte, 'lot  périmé ❤ 1  « ok » — ✓');
+      expect(find.text('${texte.length} / 255'), findsOneWidget, reason: 'compteur sur le texte filtré');
+      expect(find.byKey(const ValueKey('nv-commentaire-emojis')), findsOneWidget);
+      expect(find.text('Émojis non acceptés'), findsOneWidget);
+      // Frappe normale : l'indication disparaît.
+      await tester.enterText(find.byKey(champ), 'à recompter');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('nv-commentaire-emojis')), findsNothing);
+      expect(find.text('11 / 255'), findsOneWidget);
+      // 255 caractères plus des emojis : coupé à 255 APRÈS le filtre.
+      await tester.enterText(find.byKey(champ), '${'é' * 250}😀😀😀${'x' * 10}');
+      await tester.pump();
+      expect(tester.widget<TextField>(find.byKey(champ)).controller!.text, '${'é' * 250}${'x' * 5}');
+      expect(find.text('255 / 255'), findsOneWidget);
+      await tester.enterText(find.byKey(champ), 'à recompter');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('nv-commentaire-enregistrer')));
+      await tester.pump();
+      await fermeture(tester);
+      expect(s.commentairesRecus.single, (p.id, 'à recompter'));
+      await demonter(tester);
+    });
+
+    testWidgets('feuille : coller des emojis seuls sur un commentaire existant → rien n\'est ajouté ni envoyé', (tester) async {
+      final s = serveurCommentaires();
+      s.produits.firstWhere((p) => p.rayon == 'S2B2').commentaire = 'carton abîmé';
+      final b = await guidee(tester, s);
+      final p = b.entry.currentProduct!;
+      await tester.tap(icone(p.id));
+      await tester.pumpAndSettle();
+      final ctrl = tester.widget<TextField>(find.byKey(champ)).controller!;
+      // Texte présélectionné ; collage d'emojis seuls : le texte reste.
+      tester.testTextInput.updateEditingValue(const TextEditingValue(text: '😀👍🏽', selection: TextSelection.collapsed(offset: 4)));
+      await tester.pump();
+      expect(ctrl.text, 'carton abîmé');
+      expect(find.text('Émojis non acceptés'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(s.commentairesRecus, isEmpty);
+      expect(texteApercu(tester, p.id), 'carton abîmé');
+      await demonter(tester);
+    });
+
+    testWidgets('400 reçu dans la feuille : message du serveur affiché, ligne : message + ancien commentaire gardé', (tester) async {
+      final s = serveurCommentaires();
+      s.produits.firstWhere((p) => p.rayon == 'S2B2').commentaire = 'carton abîmé';
+      final b = await guidee(tester, s);
+      final p = b.entry.currentProduct!;
+      s.reponsesCommentaire[p.id] = http.Response.bytes(utf8.encode(json.encode({'success': false, 'errors': messageServeur})), 400,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+      await commenter(tester, p.id, 'nouveau');
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const ValueKey('nv-commentaire-erreur'))).data, messageServeur);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(texteApercu(tester, p.id), messageServeur);
+      expect(tester.widget<Text>(find.byKey(ValueKey('nv-apercu-commentaire-garde-${p.id}'))).data, 'carton abîmé');
+      expect(pleine(p.id), findsOneWidget, reason: 'commentaire du serveur toujours présent');
+      expect(s.produits.firstWhere((x) => x.id == p.id).commentaire, 'carton abîmé');
+      await demonter(tester);
+    });
+
+    test('capacites.commentaireLigne à la connexion ; serveur sans la demande → non (repli inchangé)', () async {
+      final s = serveurCommentaires(dansLignes: false)..capaciteCommentaireLigne = true;
+      final b = await preparerBanc(serveur: s);
+      expect(await b.auth.login('essai', 'fictif', b.config), isTrue);
+      expect(apiDe(b).commentaireLigne, isTrue);
+      expect(b.queue.commentaires.capaciteServeur, isTrue);
+      final ligneSansChamp = Product.fromJson({'id': 77, 'produitCip': '1', 'produitName': 'X'});
+      expect(ligneSansChamp.commentaire, isNull);
+      expect(b.queue.commentaires.disponible('INV1', ligneSansChamp), isTrue);
+      s.capaciteCommentaireLigne = false;
+      expect(await b.auth.login('essai', 'fictif', b.config), isTrue);
+      expect(apiDe(b).commentaireLigne, isFalse);
+      expect(b.queue.commentaires.disponible('INV1', ligneSansChamp), isFalse, reason: 'serveur ancien : comme en 5.3.0');
+    });
+
+    testWidgets('capacité annoncée : icône dès l\'ouverture sur des lignes sans le champ, aucune requête de plus', (tester) async {
+      final s = serveurCommentaires(dansLignes: false)..capaciteCommentaireLigne = true;
+      tailleEcran(tester, telephone360);
+      final b = await preparerBanc(serveur: s);
+      expect(await tester.runAsync(() => b.auth.login('essai', 'fictif', b.config)), isTrue);
+      final appelsAvant = s.appels.length;
+      await tester.pumpWidget(monterNv(b, NvSaisieGuideeScreen(inventaire: _inv, rayonId: 'S2B2')));
+      await tester.pumpAndSettle();
+      final p = b.entry.currentProduct!;
+      expect(p.commentaire, isNull, reason: 'ligne sans le champ');
+      expect(icone(p.id), findsOneWidget);
+      expect(contour(p.id), findsOneWidget);
+      expect(s.appels.skip(appelsAvant).where((a) => a.contains('commentaire') || a == 'GET detail'), isEmpty,
+          reason: 'ni écriture, ni filtre « Commentées » : aucune requête de plus');
+      await demonter(tester);
     });
   });
 

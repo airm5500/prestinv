@@ -121,6 +121,33 @@ class FauxPrestige {
   /// Commentaires reçus (ligne, texte tel qu'envoyé).
   final List<(int, String)> commentairesRecus = [];
 
+  /// 5.3.1 — Demande 83 livrée (« demande 85 » côté serveur) : `capacites.commentaireLigne: true` à la connexion.
+  bool capaciteCommentaireLigne = false;
+
+  /// 5.3.1 — Comportement réel du serveur (base utf8 sur 3 octets) : emojis retirés (200), texte fait d'emojis seuls
+  /// → 400 {success:false, errors:…}, commentaire existant gardé. Faux : emojis gardés (ancien comportement).
+  bool emojisRetires = true;
+
+  /// Refus 400 reçus (emojis seuls).
+  int refus400Emojis = 0;
+
+  /// Réponse forcée de `ligne/commentaire` pour une ligne (le texte est quand même noté dans [commentairesRecus]).
+  final Map<int, http.Response> reponsesCommentaire = {};
+
+  /// Même filtre que le serveur (demande 85) : hors BMP, demi-codes, liant, sélecteurs, U+20E3 et caractères de
+  /// format invisibles remplacés par une espace (les espaces sont ensuite réduites par [normaliserCommentaire]).
+  static String retirerEmojisServeur(String t) {
+    bool retire(int r) =>
+        r > 0xFFFF ||
+        (r >= 0xD800 && r <= 0xDFFF) ||
+        (r >= 0x200B && r <= 0x200F) ||
+        (r >= 0x2060 && r <= 0x2064) ||
+        r == 0xFEFF ||
+        (r >= 0xFE00 && r <= 0xFE0F) ||
+        r == 0x20E3;
+    return String.fromCharCodes(t.runes.map((r) => retire(r) ? 0x20 : r));
+  }
+
   /// Demande 82 livrée (branche PRES-/demande82-cumul-inventaire) : `capacites.cumulServeur` à la connexion, mode
   /// « ajouter » + clé sur `ligne/quantite`, `droitsInventaire` dans `GET user/droits`.
   bool cumulServeur82 = false;
@@ -286,7 +313,14 @@ class FauxPrestige {
       }
       final texte = '${b['str_COMMENTAIRE'] ?? ''}';
       commentairesRecus.add((p.id, texte));
-      p.commentaire = normaliserCommentaire(texte);
+      if (reponsesCommentaire[p.id] case final forcee?) return forcee;
+      if (emojisRetires && normaliserCommentaire(texte) != null && normaliserCommentaire(retirerEmojisServeur(texte)) == null) {
+        refus400Emojis++;
+        return http.Response.bytes(
+            utf8.encode(json.encode({'success': false, 'errors': 'Les émojis et symboles spéciaux ne sont pas acceptés dans le commentaire.'})), 400,
+            headers: {'content-type': 'application/json; charset=utf-8'});
+      }
+      p.commentaire = normaliserCommentaire(emojisRetires ? retirerEmojisServeur(texte) : texte);
       return http.Response.bytes(utf8.encode(json.encode({'success': true, 'str_COMMENTAIRE': p.commentaire ?? ''})), 200,
           headers: {'content-type': 'application/json; charset=utf-8'});
     }
@@ -618,7 +652,11 @@ class FauxPrestige {
               'str_FIRST_NAME': 'Test',
               if (routesRecentes) 'role': {'code': 'PHARMACIEN', 'libelle': 'Pharmacien'},
               if (routesRecentes) 'droits': {'creerInventaire': true, ...droitsInventaire},
-              if (cumulServeur82 || modeInvalide82) 'capacites': {'cumulServeur': true},
+              if (cumulServeur82 || modeInvalide82 || capaciteCommentaireLigne)
+                'capacites': {
+                  if (cumulServeur82 || modeInvalide82) 'cumulServeur': true,
+                  if (capaciteCommentaireLigne) 'commentaireLigne': true,
+                },
             }),
             200,
             headers: {'set-cookie': 'JSESSIONID=abc; Path=/'});
