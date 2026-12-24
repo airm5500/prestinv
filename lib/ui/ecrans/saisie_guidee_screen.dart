@@ -61,6 +61,13 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
   int? _precedentId;
   bool _pendingVu = false;
 
+  /// 5.3.2 — Liste du haut (champ de scan, filtre, carte produit). Quand elle ne tient pas en hauteur (très petit
+  /// écran ET texte agrandi), elle est calée en bas : les tuiles Stock théorique / Déjà compté / Prix achat passent
+  /// avant le haut du champ de scan, qui glisse sous l'en-tête (il garde le focus de la douchette).
+  final _liste = ScrollController();
+  static const _margesBasListe = 8.0 + 2.0;
+  double _etendueCalee = 0;
+
   @override
   Inventory get inventaire => widget.inventaire;
 
@@ -79,6 +86,7 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
 
   @override
   void dispose() {
+    _liste.dispose();
     disposeSaisie();
     super.dispose();
   }
@@ -443,36 +451,115 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
 
   // ---------- Affichage ----------
 
-  Widget _etatPrecedent(BuildContext context, SaisieQueue q) {
-    final id = _precedentId;
-    if (id == null) return const SizedBox.shrink();
-    final s = q.ligne(inventoryId, id);
-    if (s == null) return const SizedBox.shrink();
+  /// 5.3.2 — Cale la liste en bas si elle dépasse (rien à faire sinon : la liste reste en haut, comme avant).
+  void _calerListe() {
+    if (!mounted || !_liste.hasClients) return;
+    final pos = _liste.position;
+    _etendueCalee = pos.maxScrollExtent;
+    // Recherche par nom (clavier texte ou clavier système ouvert) : la liste reste en haut, sur le champ tapé.
+    // Sinon, juste assez pour le bas des tuiles : la marge du bas de la carte (8 dp) et celle de la liste (2 dp)
+    // peuvent rester sous la zone de quantité.
+    final clavierOuvert = clavierTexte || MediaQuery.viewInsetsOf(context).bottom > 0;
+    final cible = clavierOuvert ? 0.0 : math.max(0.0, pos.maxScrollExtent - _margesBasListe);
+    if (pos.pixels != cible) _liste.jumpTo(cible);
+  }
+
+  /// Hauteur disponible changée (rotation, clavier, filtre…) : la liste est recalée.
+  bool _surMesures(ScrollMetricsNotification n) {
+    if (n.depth == 0 && n.metrics.maxScrollExtent != _etendueCalee) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _calerListe());
+    }
+    return false;
+  }
+
+  /// Ligne du haut du cadre « Quantité comptée » : le libellé et, à sa droite, l'état de la saisie du produit
+  /// précédent (5.3.2 : « Produit précédent : envoyé », « … : en attente », « … : refusé », même pastille, mêmes
+  /// couleurs). Selon la largeur (écran, taille du texte) : état sur une ligne ; sinon sur deux lignes courtes
+  /// (« Produit précédent » au-dessus, l'état dessous) ; sinon le libellé passe aussi sur deux lignes ; en dernier
+  /// recours l'état passe sous le libellé. Jamais de points de suspension.
+  Widget _enteteQuantite(BuildContext context, SaisieQueue q) {
     final nv = context.nv;
-    final (texte, ton) = s.envoyee
-        ? ('précédent envoyé', nv.ok)
+    const libelle = 'Quantité comptée';
+    // Interligne fixé (1,2) : sur deux lignes, le cadre garde sa hauteur de 56 dp.
+    final styleLibelle = TextStyle(color: nv.gris, fontSize: 13, height: 1.2);
+    final id = _precedentId;
+    final s = id == null ? null : q.ligne(inventoryId, id);
+    if (s == null) return Text(libelle, maxLines: 1, overflow: TextOverflow.ellipsis, style: styleLibelle);
+    final (etat, ton) = s.envoyee
+        ? ('envoyé', nv.ok)
         : s.refusee
-            ? ('précédent refusé', nv.erreur)
-            : ('précédent en attente', nv.attente);
+            ? ('refusé', nv.erreur)
+            : ('en attente', nv.attente);
+    const debut = 'Produit précédent';
+    final texte = '$debut : $etat';
+    final style = TextStyle(color: ton.fg, fontSize: 13, height: 1.2, fontWeight: FontWeight.w600);
+    final scaler = MediaQuery.textScalerOf(context);
+    final pastille = Container(width: 10, height: 10, decoration: BoxDecoration(color: ton.fg, shape: BoxShape.circle));
+    // Pastille centrée sur la première ligne.
+    final hautPastille = math.max(0.0, (scaler.scale(13) * 1.2 - 10) / 2);
+    double largeur(BuildContext ctx, String t, TextStyle st) {
+      // Même police que les Text affichés : style par défaut LÀ OÙ le texte est dessiné (sous le Material).
+      final tp = TextPainter(
+          text: TextSpan(text: t, style: DefaultTextStyle.of(ctx).style.merge(st)), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)
+        ..layout();
+      final w = tp.width.ceilToDouble() + 1;
+      tp.dispose();
+      return w;
+    }
+
+    Widget etatUneLigne() => Row(mainAxisSize: MainAxisSize.min, children: [
+          pastille,
+          const SizedBox(width: 6),
+          Text(texte, key: const ValueKey('nv-etat-precedent'), softWrap: false, style: style),
+        ]);
+    Widget etatDeuxLignes() => Row(
+            key: const ValueKey('nv-etat-precedent-deux-lignes'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(padding: EdgeInsets.only(top: hautPastille), child: pastille),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(debut, style: style),
+                  Text(etat, key: const ValueKey('nv-etat-precedent'), style: style),
+                ]),
+              ),
+            ]);
     return Semantics(
       label: texte,
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(width: 10, height: 10, decoration: BoxDecoration(color: ton.fg, shape: BoxShape.circle)),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(texte,
-              key: const ValueKey('nv-etat-precedent'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: ton.fg, fontSize: 13, fontWeight: FontWeight.w600)),
-        ),
-      ]),
+      child: LayoutBuilder(builder: (context, c) {
+        const ecart = 8.0, place = 16.0; // écart après le libellé ; pastille + espace
+        final wLibelle = largeur(context, libelle, styleLibelle);
+        final wLibelle2 = math.max(largeur(context, 'Quantité', styleLibelle), largeur(context, 'comptée', styleLibelle));
+        final wEtat1 = place + largeur(context, texte, style);
+        final wEtat2 = place + math.max(largeur(context, debut, style), largeur(context, etat, style));
+        if (wLibelle + ecart + wEtat1 <= c.maxWidth) {
+          return Row(children: [Text(libelle, softWrap: false, style: styleLibelle), const SizedBox(width: ecart), Flexible(child: etatUneLigne())]);
+        }
+        if (wLibelle2 + ecart + wEtat2 <= c.maxWidth) {
+          final libelleUneLigne = wLibelle + ecart + wEtat2 <= c.maxWidth;
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(width: libelleUneLigne ? wLibelle : wLibelle2, child: Text(libelle, style: styleLibelle)),
+            const SizedBox(width: ecart),
+            Flexible(child: etatDeuxLignes()),
+          ]);
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(libelle, style: styleLibelle),
+          etatDeuxLignes(),
+        ]);
+      }),
     );
   }
 
   /// Hauteur réservée au nom du produit : TOUJOURS deux lignes (calculée avec l'échelle du texte),
-  /// pour que rien ne bouge entre un nom court et un nom long.
-  static const _tailleNom = 19.0, _interligneNom = 1.2;
+  /// pour que rien ne bouge entre un nom court et un nom long. 5.3.2 : 16 dp × 1,15 (19 × 1,2 avant) — carte
+  /// compactée pour que les tuiles Stock théorique / Déjà compté / Prix achat soient entières sur un téléphone.
+  static const _tailleNom = 16.0, _interligneNom = 1.15;
+
+  /// 5.3.2 — Place gardée à droite du nom pour l'icône « note » (48 dp de toucher, posée sur le coin de la carte).
+  static const _placeNote = 40.0;
 
   Widget _carteProduit(BuildContext context, EntryProvider provider, Product p, AppConfig appConfig) {
     final nv = context.nv;
@@ -482,38 +569,45 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
     final dejaCompte = !touche ? '—' : (appConfig.masquerDejaCompte || p.quantiteSaisie == null ? '•••' : '${p.quantiteSaisie}');
     return SoftCard(
       key: const ValueKey('nv-carte-produit'),
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         // 5.3.0 : icône « note » à droite du nom, loin du pavé et de la quantité (masquée sur un serveur ancien :
-        // la carte reste identique).
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(
-            child: SizedBox(
-              key: const ValueKey('nv-zone-nom'),
-              height: hauteurNom,
-              child: Text(p.produitName,
-                  key: const ValueKey('nv-produit-courant'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  strutStyle: const StrutStyle(fontSize: _tailleNom, height: _interligneNom, forceStrutHeight: true),
-                  style: TextStyle(fontSize: _tailleNom, fontWeight: FontWeight.w800, color: nv.encre, height: _interligneNom)),
+        // la carte reste identique). 5.3.2 : posée en haut à droite au-dessus du nom et de la ligne CIP / PV
+        // (zone de toucher 48 × 48 dp inchangée) au lieu d'imposer 48 dp de haut à la ligne du nom.
+        Stack(children: [
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(
+              padding: const EdgeInsets.only(right: _placeNote),
+              child: SizedBox(
+                key: const ValueKey('nv-zone-nom'),
+                height: hauteurNom,
+                child: Text(p.produitName,
+                    key: const ValueKey('nv-produit-courant'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    strutStyle: const StrutStyle(fontSize: _tailleNom, height: _interligneNom, forceStrutHeight: true),
+                    style: TextStyle(fontSize: _tailleNom, fontWeight: FontWeight.w800, color: nv.encre, height: _interligneNom)),
+              ),
             ),
-          ),
-          BoutonCommentaire(inventoryId: inventoryId, product: p, apres: reprendreFocusScan),
+            Padding(
+              padding: const EdgeInsets.only(right: _placeNote),
+              child: Text('CIP ${p.produitCip} · PV ${francs(p.produitPrixUni)}',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: nv.gris, fontSize: 13, height: 1.2)),
+            ),
+            ApercuCommentaire(inventoryId: inventoryId, product: p, reserver: true),
+          ]),
+          Positioned(top: 0, right: 0, child: BoutonCommentaire(inventoryId: inventoryId, product: p, apres: reprendreFocusScan)),
         ]),
-        const SizedBox(height: 2),
-        Text('CIP ${p.produitCip} · PV ${francs(p.produitPrixUni)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: nv.gris, fontSize: 13.5)),
-        ApercuCommentaire(inventoryId: inventoryId, product: p, reserver: true),
-        const SizedBox(height: 10),
+        const SizedBox(height: 6),
         Row(children: [
           // 5.1.0 : stock théorique non communiqué par le serveur → case retirée (jamais « 0 »).
           if (appConfig.showTheoreticalStock && p.quantiteInitiale != null) ...[
-            Expanded(child: Chiffre('Stock théorique', '${p.quantiteInitiale}', couleur: p.quantiteInitiale! < 0 ? nv.erreur.fg : null)),
+            Expanded(child: Chiffre('Stock théorique', '${p.quantiteInitiale}', compact: true, couleur: p.quantiteInitiale! < 0 ? nv.erreur.fg : null)),
             const SizedBox(width: 8),
           ],
-          Expanded(child: Chiffre('Déjà compté', dejaCompte, couleur: touche ? nv.action : null, key: const ValueKey('nv-deja-compte'))),
+          Expanded(child: Chiffre('Déjà compté', dejaCompte, compact: true, couleur: touche ? nv.action : null, key: const ValueKey('nv-deja-compte'))),
           const SizedBox(width: 8),
-          Expanded(child: Chiffre('Prix achat', francs(p.produitPrixAchat))),
+          Expanded(child: Chiffre('Prix achat', francs(p.produitPrixAchat), compact: true)),
         ]),
       ]),
     );
@@ -653,6 +747,7 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
           _erreur = null;
         });
         reprendreFocusScan();
+        _calerListe();
       });
     }
     if (provider.hasPendingSession && !_pendingVu) {
@@ -694,10 +789,13 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
         _ligneFiltre(context, provider),
         _carteProduit(context, provider, p, appConfig),
       ];
-      final pave = clavierTexte ? const SizedBox.shrink() : NvPave(ok: 'OK ›', onKey: _touche, okActif: true, hauteur: NvPave.hauteurPour(context));
+      final pave = clavierTexte ? const SizedBox.shrink() : NvPave(ok: 'OK ›', onKey: _touche, okActif: true, hauteur: NvPave.hauteurPour(context), serre: true);
       final large = Responsive.columns(context) > 1;
       final liste = Stack(children: [
-        ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 6), children: haut),
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: _surMesures,
+          child: ListView(controller: _liste, padding: const EdgeInsets.fromLTRB(16, 2, 16, 2), children: haut),
+        ),
         if (afficherResultats)
           Positioned.fill(top: 76, child: ListeResultats(produits: resultats, stockVisible: appConfig.showTheoreticalStock, onTap: choisirResultat)),
       ]);
@@ -737,16 +835,18 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
       final quantite = Container(
         key: const ValueKey('nv-zone-quantite'),
         color: context.nv.page,
-        padding: EdgeInsets.fromLTRB(large ? 8 : 16, 6, large ? 8 : 16, 2),
+        padding: EdgeInsets.fromLTRB(large ? 8 : 16, 2, large ? 8 : 16, 2),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           AfficheQuantite(
             label: 'Quantité comptée',
             valeur: _quantite,
+            // 5.3.2 : « — » tant que rien n'est tapé (au lieu d'un cadre vide).
+            vide: '—',
             erreur: _erreur,
             compact: true,
-            droite: _etatPrecedent(context, q),
+            entete: _enteteQuantite(context, q),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           boutons,
         ]),
       );

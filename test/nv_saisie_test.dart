@@ -254,7 +254,9 @@ void main() {
       expect((s.quantite, s.origine, s.rayonId), (7, OrigineSaisie.guidee, 'S2B2'));
       expect(produitCourant(tester), isNot(premier));
       expect(champScanAFocus(tester), isTrue, reason: 'après OK');
-      expect(find.text('précédent en attente'), findsOneWidget);
+      // 5.3.2 : « Produit précédent : en attente » (sur deux lignes courtes si la largeur manque).
+      expect(find.bySemanticsLabel(RegExp('Produit précédent : en attente')), findsOneWidget);
+      expect(find.text('précédent en attente'), findsNothing);
       await demonter(tester);
     });
 

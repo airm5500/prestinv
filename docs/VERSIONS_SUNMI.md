@@ -12,7 +12,12 @@ minimum_sunmi: 4.8.5+4
 |---|---|---|---|
 | 4.8.5 | 4 | à compléter | dernière version publiée connue |
 
-Version en préparation (pas encore publiée) : **5.3.1+32** (`pubspec.yaml`) : commentaire de ligne — emojis retirés
+Version en préparation (pas encore publiée) : **5.3.2+33** (`pubspec.yaml`) : saisie guidée — les tuiles Stock
+théorique / Déjà compté / Prix achat de la carte produit sont entières sur un téléphone (carte et pavé compactés,
+rien de retiré) ; cadre « Quantité comptée » : « — » tant que rien n'est tapé, « Produit précédent : envoyé / en
+attente / refusé » sans points de suspension (voir `docs/NOTE_VERSION_5.3.2.md`).
+
+Avant : **5.3.1+32** : commentaire de ligne — emojis retirés
 à la saisie et avant l'envoi (base du serveur en utf8 sur 3 octets), refus 400 du serveur affiché sur la ligne comme
 le 409 (ancien commentaire gardé, file non bloquée), jamais d'effacement par erreur, icône « note » dès l'ouverture si
 le serveur annonce `capacites.commentaireLigne` ; demande 83 livrée (« demande 85 » côté serveur ; voir

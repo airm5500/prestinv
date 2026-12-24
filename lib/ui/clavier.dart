@@ -17,7 +17,11 @@ class NvPave extends StatelessWidget {
   /// Hauteur d'une touche (48 dp au moins).
   final double hauteur;
 
-  const NvPave({super.key, required this.onKey, this.ok = 'OK', this.okActif = true, this.hauteur = 56});
+  /// Espace autour de chaque touche et marges du pavé (5.3.2 : [serre] en saisie guidée — touches de même hauteur,
+  /// espaces de 6 dp au lieu de 8 entre les rangées).
+  final bool serre;
+
+  const NvPave({super.key, required this.onKey, this.ok = 'OK', this.okActif = true, this.hauteur = 56, this.serre = false});
 
   /// Hauteur conseillée selon la hauteur d'écran (Sunmi V2s : 640 dp utiles environ).
   static double hauteurPour(BuildContext context) {
@@ -30,7 +34,7 @@ class NvPave extends StatelessWidget {
     Widget rangee(List<String> ks) => Row(children: [for (final k in ks) Expanded(child: _touche(context, k))]);
     return Container(
       color: context.nv.page,
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+      padding: serre ? const EdgeInsets.fromLTRB(8, 2, 8, 4) : const EdgeInsets.fromLTRB(8, 6, 8, 8),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         rangee(['1', '2', '3']),
         rangee(['4', '5', '6']),
@@ -59,7 +63,7 @@ class NvPave extends StatelessWidget {
       );
     }
     return Padding(
-      padding: const EdgeInsets.all(4),
+      padding: serre ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3) : const EdgeInsets.all(4),
       child: Semantics(
         button: true,
         enabled: actif,
@@ -98,6 +102,12 @@ class AfficheQuantite extends StatelessWidget {
 
   /// Version compacte : ligne sous le libellé (rappel du produit).
   final Widget? detail;
+
+  /// Texte montré à la place de la quantité tant que rien n'est tapé (5.3.2, saisie guidée : « — »), en gris.
+  final String? vide;
+
+  /// Version compacte (5.3.2) : remplace la ligne « [label] + [droite] » (le libellé d'accessibilité reste [label]).
+  final Widget? entete;
   const AfficheQuantite(
       {super.key,
       required this.label,
@@ -107,7 +117,9 @@ class AfficheQuantite extends StatelessWidget {
       this.droite,
       this.aide,
       this.compact = false,
-      this.detail});
+      this.detail,
+      this.vide,
+      this.entete});
 
   Widget _compact(BuildContext context) {
     final nv = context.nv;
@@ -125,20 +137,30 @@ class AfficheQuantite extends StatelessWidget {
         child: Row(children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              Row(children: [
-                Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: nv.gris, fontSize: 13))),
-                if (droite != null) ...[const SizedBox(width: 8), Flexible(child: droite!)],
-              ]),
+              // 5.3.2 : [entete] (saisie guidée) remplace la ligne « libellé + droite ».
+              entete ??
+                  Row(children: [
+                    Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: nv.gris, fontSize: 13))),
+                    if (droite != null) ...[const SizedBox(width: 8), Flexible(child: droite!)],
+                  ]),
               if (detail != null) detail!,
               if (erreur != null)
                 Text(erreur!, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: nv.erreur.fg, fontSize: 13, fontWeight: FontWeight.w600)),
             ]),
           ),
           const SizedBox(width: 8),
-          Text(valeur.isEmpty ? ' ' : valeur,
-              key: const ValueKey('nv-quantite'),
-              maxLines: 1,
-              style: TextStyle(fontSize: 30, height: 1.15, fontWeight: FontWeight.w800, color: context.nvSombre ? nv.encre : Pal.navy)),
+          // « — » (rien de tapé) : décoratif, l'accessibilité lit déjà « vide ».
+          ExcludeSemantics(
+            excluding: valeur.isEmpty,
+            child: Text(valeur.isEmpty ? (vide ?? ' ') : valeur,
+                key: const ValueKey('nv-quantite'),
+                maxLines: 1,
+                style: TextStyle(
+                    fontSize: 30,
+                    height: 1.15,
+                    fontWeight: FontWeight.w800,
+                    color: valeur.isEmpty && vide != null ? nv.gris : (context.nvSombre ? nv.encre : Pal.navy))),
+          ),
         ]),
       ),
     );

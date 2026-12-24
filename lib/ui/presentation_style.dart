@@ -411,30 +411,33 @@ class CadreScan extends StatelessWidget {
 }
 
 /// Tuile de chiffre sur fond de carte (« Stock théorique 12 », « Déjà compté — »).
+/// [compact] (5.3.2, carte de la saisie guidée) : marges et interlignes resserrés, chiffre en 18 dp.
 class Chiffre extends StatelessWidget {
   final String label;
   final String value;
   final Color? couleur;
-  const Chiffre(this.label, this.value, {super.key, this.couleur});
+  final bool compact;
+  const Chiffre(this.label, this.value, {super.key, this.couleur, this.compact = false});
 
   @override
   Widget build(BuildContext context) => Semantics(
         label: '$label : $value',
         excludeSemantics: true,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: EdgeInsets.symmetric(horizontal: 10, vertical: compact ? 4 : 8),
           decoration: BoxDecoration(color: context.nv.page, borderRadius: BorderRadius.circular(12)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
-              child: Text(label, maxLines: 1, style: TextStyle(fontSize: 12.5, color: context.nv.gris)),
+              child: Text(label, maxLines: 1, style: TextStyle(fontSize: 12.5, height: compact ? 1.15 : null, color: context.nv.gris)),
             ),
-            const SizedBox(height: 2),
+            if (!compact) const SizedBox(height: 2),
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
-              child: Text(value, style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: couleur ?? context.nv.encre)),
+              child: Text(value,
+                  style: TextStyle(fontSize: compact ? 18 : 19, height: compact ? 1.15 : null, fontWeight: FontWeight.bold, color: couleur ?? context.nv.encre)),
             ),
           ]),
         ),

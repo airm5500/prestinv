@@ -51,12 +51,12 @@ void main() {
     test('l\'expression de Gradle appliquée au vrai pubspec.yaml donne la version attendue de l\'APK', () {
       final (nom, numero) = _versionApk(_expressionGradle(gradle), pubspec, {});
       expect('$nom+$numero', version);
-      expect('$nom+$numero', '5.3.1+32');
+      expect('$nom+$numero', '5.3.2+33');
     });
 
     test('local.properties périmé (4.10.0+36) : ignoré, la version vient de pubspec.yaml', () {
       final perime = {'flutter.versionName': '4.10.0', 'flutter.versionCode': '36'};
-      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.3.1', 32));
+      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.3.2', 33));
     });
 
     test('repli : pubspec.yaml absent ou sans « version: X.Y.Z+N » → valeurs de Flutter', () {
@@ -182,6 +182,17 @@ void main() {
       expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.3.1+32'));
       expect(_lire('docs/DEMANDE_SERVEUR_COMPTAGE.md'), contains('« demande 85 »'));
       expect(File('docs/serveur/TRANSMISSION_MOBILE_2026-12-16_demande85-commentaire-ligne.md').existsSync(), isTrue);
+    });
+
+    test('note de version 5.3.2 (saisie guidée : tuiles de la carte produit entières, cadre « Quantité comptée »)', () {
+      final n = _lire('docs/NOTE_VERSION_5.3.2.md');
+      for (final t in ['5.3.2+33', 'Stock théorique', 'Déjà compté', 'Prix achat', '360 × 640', '360 × 800', '411 × 891', '1,3',
+        'Produit précédent : envoyé', 'Produit précédent : en attente', 'Produit précédent : refusé', '—', 'points de suspension',
+        'tuiles_carte_visibles_test', 'Compact']) {
+        expect(n, contains(t), reason: t);
+      }
+      expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.3.2+33'));
+      expect(_lire('test/README.md'), contains('5.3.2'));
     });
   });
 }

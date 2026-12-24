@@ -1,6 +1,6 @@
 // ERGONOMIE — saisie guidée : L'ÉCRAN NE BOUGE JAMAIS (revue du pharmacien, 4.13).
 //  - nom de produit court (une ligne) ou long (deux lignes et plus) : deux lignes toujours réservées
-//    (calculées avec l'échelle du texte) → champ de scan, ligne du filtre, nom, chiffres, quantité,
+//    (calculées avec l'échelle du texte ; 5.3.2 : 16 × 1,15 au lieu de 19 × 1,2) → champ de scan, ligne du filtre, nom, chiffres, quantité,
 //    Précédent / Suivant exactement à la même place ;
 //  - filtre appliqué puis retiré : la ligne du filtre est réservée → rien ne bouge non plus.
 // Sur tout le parc d'appareils, aux deux échelles de texte et aux trois tailles d'écran.
@@ -62,9 +62,10 @@ void main() {
           await aller(_court);
           final reference = _positions(tester);
           expect(reference.keys, containsAll(['nv-zone-nom', 'nv-precedent', 'nv-suivant', 'nv-zone-quantite']));
-          // Deux lignes réservées au nom, à l'échelle du texte (19 × 1,2 × 2 dp de l'interface).
+          // Deux lignes réservées au nom, à l'échelle du texte (5.3.2 : 16 × 1,15 × 2 dp de l'interface, carte
+          // compactée ; 19 × 1,2 × 2 avant).
           final f = taille.facteur;
-          expect(reference['nv-zone-nom']!.height, closeTo(19 * echelle * 1.2 * 2 * f, 0.6));
+          expect(reference['nv-zone-nom']!.height, closeTo(16 * echelle * 1.15 * 2 * f, 0.6));
 
           await aller(_long);
           _memes(reference, _positions(tester), 'nom long');

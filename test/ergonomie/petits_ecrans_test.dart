@@ -66,7 +66,9 @@ void main() {
     await demonter(tester);
   });
 
-  testWidgets('${v2s.nom} : sans Compact (facteur 1,0), la carte serait coupée — raison du réglage automatique', (tester) async {
+  // 5.3.2 : carte compactée (tuiles entières sur un téléphone 360 × 800) — sur le V2s en facteur 1,0 la carte tient
+  // désormais aussi (en 4.13 elle était coupée, d'où le Compact automatique, qui reste appliqué : premier test).
+  testWidgets('${v2s.nom} : sans Compact (facteur 1,0), carte produit entière aussi depuis 5.3.2', (tester) async {
     configurer(tester, v2s, 1.0);
     final s = serveurRealiste()..produits.add(FauxProduitPrix(20, '3400930000020', _long, 'S2B2', 5, prixAchat: 9900));
     final b = await preparerBanc(serveur: s);
@@ -76,7 +78,7 @@ void main() {
     await tester.pumpAndSettle();
     b.entry.jumpToProduct(b.entry.products.firstWhere((p) => p.produitName == _long), 'INV1');
     await tester.pumpAndSettle();
-    expect(_carteCoupee(tester), isNotNull);
+    expect(_carteCoupee(tester), isNull);
     await demonter(tester);
   });
 
