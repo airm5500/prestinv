@@ -12,7 +12,13 @@ minimum_sunmi: 4.8.5+4
 |---|---|---|---|
 | 4.8.5 | 4 | à compléter | dernière version publiée connue |
 
-Version en préparation (pas encore publiée) : **5.3.2+33** (`pubspec.yaml`) : saisie guidée — les tuiles Stock
+Version en préparation (pas encore publiée) : **5.3.3+34** (`pubspec.yaml`) : saisie guidée — tuile « Vendu à » (prix
+de vente) et ligne « CIP … · Acheté à : … » (prix d'achat, deux lignes plutôt que tronquée) ; toucher la zone de
+recherche ouvre enfin le clavier du téléphone (type de clavier transmis par une nouvelle connexion, `updateConfig`
+ignoré par Android) ; bouton « Aller à » entre Précédent et Suivant ; « Suivant » grisé tant que rien n'est saisi
+(sauf produit déjà compté, même règle pour OK / Entrée) ; en-tête en 16 dp (voir `docs/NOTE_VERSION_5.3.3.md`).
+
+Avant : **5.3.2+33** : saisie guidée — les tuiles Stock
 théorique / Déjà compté / Prix achat de la carte produit sont entières sur un téléphone (carte et pavé compactés,
 rien de retiré) ; cadre « Quantité comptée » : « — » tant que rien n'est tapé, « Produit précédent : envoyé / en
 attente / refusé » sans points de suspension (voir `docs/NOTE_VERSION_5.3.2.md`).

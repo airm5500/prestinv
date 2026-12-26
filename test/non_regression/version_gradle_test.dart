@@ -51,12 +51,12 @@ void main() {
     test('l\'expression de Gradle appliquée au vrai pubspec.yaml donne la version attendue de l\'APK', () {
       final (nom, numero) = _versionApk(_expressionGradle(gradle), pubspec, {});
       expect('$nom+$numero', version);
-      expect('$nom+$numero', '5.3.2+33');
+      expect('$nom+$numero', '5.3.3+34');
     });
 
     test('local.properties périmé (4.10.0+36) : ignoré, la version vient de pubspec.yaml', () {
       final perime = {'flutter.versionName': '4.10.0', 'flutter.versionCode': '36'};
-      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.3.2', 33));
+      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.3.3', 34));
     });
 
     test('repli : pubspec.yaml absent ou sans « version: X.Y.Z+N » → valeurs de Flutter', () {
@@ -193,6 +193,18 @@ void main() {
       }
       expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.3.2+33'));
       expect(_lire('test/README.md'), contains('5.3.2'));
+    });
+
+    test('note de version 5.3.3 (saisie guidée : « Vendu à » / « Acheté à », clavier de recherche, « Aller à », Suivant, en-tête)', () {
+      final n = _lire('docs/NOTE_VERSION_5.3.3.md');
+      for (final t in ['5.3.3+34', 'Vendu à', 'Acheté à', 'Prix achat', '· PV ', 'produitPrixUni', 'produitPrixAchat',
+        'restants_screen.dart', 'feuille_quantite.dart', 'widgets_saisie.dart', 'tuiles_carte_visibles_test', '360 × 752', '1,3',
+        'TextInput.updateConfig', 'TextInput.setClient', 'TextInputType.none', 'Aller à', 'find_in_page_outlined', 'récapitulatif',
+        'Suivant grisé', 'déjà compté', 'Entrée', '16 dp', 'nv_saisie_5_3_3_test', 'reprendreFocusScan']) {
+        expect(n, contains(t), reason: t);
+      }
+      expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.3.3+34'));
+      expect(_lire('test/README.md'), contains('5.3.3'));
     });
   });
 }

@@ -3,7 +3,7 @@
 // par la zone basse (« Quantité comptée », Précédent / Suivant, pavé) : seul le haut des chiffres se voyait.
 //
 // 1. Tuiles entières, sans défilement : sous le haut de la liste, au-dessus de la zone de quantité ; aucun
-//    débordement ; rien de retiré (nom sur deux lignes réservées, CIP / PV, icône « note » et ligne du commentaire,
+//    débordement ; rien de retiré (nom sur deux lignes réservées, CIP / Acheté à, icône « note » et ligne du commentaire,
 //    trois tuiles) ; touches du pavé de 48 dp au moins. Cas le plus chargé : serveur avec le commentaire de ligne,
 //    stock théorique affiché, nom long, état du produit précédent affiché. Tailles comme dans l'application :
 //    360 × 640 (petit écran : Compact appliqué par « Automatique ») ; 360 × 800 et 411 × 891 (taille normale) ;
@@ -14,12 +14,15 @@
 // 2. Cadre « Quantité comptée » : « — » tant que rien n'est tapé ; à droite « Produit précédent : envoyé / en
 //    attente / refusé » (pastille de la même couleur), sur une ligne, ou sur deux lignes courtes si la largeur
 //    manque — jamais de points de suspension.
+// 3. 5.3.3 (demande du pharmacien) : prix intervertis — 3e tuile « Vendu à » (prix de vente, « Prix achat » avant),
+//    ligne sous le nom « CIP … · Acheté à : … » (prix d'achat, « PV » avant), sur deux lignes plutôt que tronquée.
 // Produits fictifs.
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prestinv/interface_version.dart';
 import 'package:prestinv/ui/ecrans/saisie_guidee_screen.dart';
+import 'package:prestinv/ui/exports.dart' show francs;
 import 'package:prestinv/ui/presentation_style.dart';
 import 'package:prestinv/ui/taille_ecran.dart';
 
@@ -130,15 +133,16 @@ void main() {
   group('Tuiles de la carte produit entières', () {
     for (final e in _ecrans) {
       for (final echelle in echellesTexte) {
-        testWidgets('$e, texte ×$echelle : Stock théorique / Déjà compté / Prix achat entières, sans débordement', (tester) async {
+        testWidgets('$e, texte ×$echelle : Stock théorique / Déjà compté / Vendu à entières, sans débordement', (tester) async {
           final erreurs = await releverErreursRendu(tester, () => _monter(tester, e.dp, echelle, barreEtat: e.barreEtat));
           expect(erreurs, isEmpty, reason: 'débordement / erreur de rendu');
           // Rien n'est retiré de la carte.
           final carte = find.byKey(const ValueKey('nv-carte-produit'));
-          for (final t in ['Stock théorique', 'Déjà compté', 'Prix achat']) {
+          // 5.3.3 : « Vendu à » (prix de vente) à la place de « Prix achat ».
+          for (final t in ['Stock théorique', 'Déjà compté', 'Vendu à']) {
             expect(find.descendant(of: carte, matching: find.byWidgetPredicate((w) => w is Chiffre && w.label == t)), findsOneWidget, reason: t);
           }
-          expect(find.descendant(of: carte, matching: find.textContaining('CIP 3400930000020')), findsOneWidget);
+          expect(find.descendant(of: carte, matching: find.textContaining('CIP 3400930000020 · Acheté')), findsOneWidget);
           expect(find.descendant(of: carte, matching: find.byKey(const ValueKey('nv-commentaire-20'))), findsOneWidget, reason: 'icône « note »');
           expect(find.descendant(of: carte, matching: find.byKey(const ValueKey('nv-produit-courant'))), findsOneWidget);
           // Icône « note » : zone de toucher de 48 dp de l'interface, entière dans la carte.
@@ -171,6 +175,48 @@ void main() {
           }
           // Pavé : touches de 48 dp de l'interface au moins (saisie non gênée).
           expect(rt.height, greaterThanOrEqualTo(48 * _facteur() - 0.01));
+          await demonter(tester);
+        });
+      }
+    }
+  });
+
+  // 5.3.3 (demande du pharmacien) : prix intervertis sur la carte — la 3e tuile montre le prix de vente (« Vendu à »),
+  // la ligne sous le nom « CIP … · Acheté à : … » (prix d'achat) ; sur deux lignes plutôt que tronquée si la largeur
+  // manque (360 dp, texte × 1,3), hauteur réservée identique pour tous les produits. Prix fictifs.
+  group('5.3.3 : tuile « Vendu à », ligne « CIP … · Acheté à : … »', () {
+    for (final e in [_ecrans[1], _ecrans[3], _ecrans[0]]) {
+      for (final echelle in echellesTexte) {
+        testWidgets('$e, texte ×$echelle : tuile « Vendu à » = prix de vente, ligne sous le nom = prix d\'achat, entière', (tester) async {
+          final b = await _monter(tester, e.dp, echelle, barreEtat: e.barreEtat);
+          final p = b.entry.products.firstWhere((p) => p.produitName == _nom);
+          expect(p.produitPrixUni, isNot(p.produitPrixAchat), reason: 'prix fictifs distincts');
+          final carte = find.byKey(const ValueKey('nv-carte-produit'));
+          final tuile = find.descendant(of: carte, matching: find.byWidgetPredicate((w) => w is Chiffre && w.label == 'Vendu à'));
+          expect(tuile, findsOneWidget);
+          expect(tester.widget<Chiffre>(tuile).value, francs(p.produitPrixUni));
+          expect(find.descendant(of: tuile, matching: find.text(francs(p.produitPrixUni))), findsOneWidget);
+          for (final ancien in ['Prix achat', 'Prix vente']) {
+            expect(find.descendant(of: carte, matching: find.byWidgetPredicate((w) => w is Chiffre && w.label == ancien)), findsNothing, reason: ancien);
+          }
+          // Ligne sous le nom : « CIP … · Acheté à : <prix d'achat> » (espaces insécables dans « Acheté à : … »).
+          final ligne = find.descendant(of: carte, matching: find.byKey(const ValueKey('nv-texte-cip')));
+          expect(ligne, findsOneWidget);
+          final texte = tester.widget<Text>(ligne).data!;
+          expect(texte.replaceAll('\u00A0', ' '), 'CIP ${p.produitCip} · Acheté à : ${francs(p.produitPrixAchat).replaceAll('\u00A0', ' ')}');
+          expect(texte, isNot(contains('PV')));
+          expect(texte, isNot(contains('PA ')));
+          // Jamais tronquée : tout le texte est dessiné (une ou deux lignes), dans la hauteur réservée.
+          final rp = tester.renderObject<RenderParagraph>(find.descendant(of: ligne, matching: find.byType(RichText)));
+          expect(rp.didExceedMaxLines, isFalse, reason: 'ligne CIP tronquée');
+          expect(tester.widget<Text>(ligne).overflow, isNot(TextOverflow.ellipsis));
+          final zone = tester.getRect(find.byKey(const ValueKey('nv-ligne-cip')));
+          expect(tester.getRect(ligne).bottom, lessThanOrEqualTo(zone.bottom + 0.01));
+          final lignes = (rp.size.height / rp.preferredLineHeight).round();
+          // ignore: avoid_print
+          print('LIGNE CIP $e ×$echelle : $lignes ligne(s), zone ${zone.height.toStringAsFixed(1)} dp');
+          expect(_tuilesCoupees(tester), isNull);
+          expect(tester.takeException(), isNull);
           await demonter(tester);
         });
       }

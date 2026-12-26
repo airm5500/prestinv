@@ -261,7 +261,10 @@ void main() {
     });
 
     testWidgets('OK sur champ vide refusé ; chiffres + Entrée de la douchette (clavier physique)', (tester) async {
-      final b = await guidee(tester);
+      // 5.3.3 : sur un produit DÉJÀ compté, OK sans quantité passe au produit suivant (revoir sans ressaisir) ; le refus
+      // se vérifie donc sur un produit jamais compté (rayon S1A0T2 : premier produit non compté).
+      final b = await guidee(tester, rayon: 'S1A0T2');
+      expect(find.text('—'), findsWidgets);
       await taperNv(tester, '');
       await tester.pumpAndSettle();
       expect(find.text('Veuillez saisir une quantité.'), findsOneWidget);

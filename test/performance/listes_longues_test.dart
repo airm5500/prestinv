@@ -101,6 +101,10 @@ void main() {
 
     final froid = ChronoImages(), chaud = ChronoImages();
     for (var i = 0; i < 100; i++) {
+      // 5.3.3 : « Suivant » grisé tant que rien n'est saisi sur un produit non compté → un chiffre tapé d'abord
+      // (hors mesure : seule l'image qui suit « Suivant » est chronométrée).
+      await tester.tap(find.byKey(const ValueKey('touche-1')).last);
+      await tester.pump();
       await tester.tap(find.byKey(const ValueKey('nv-suivant')));
       await (i < 50 ? froid : chaud).pump(tester);
       await tester.pumpAndSettle();

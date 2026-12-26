@@ -31,6 +31,9 @@ class NavyHeader extends StatelessWidget {
   /// Texte à droite de la barre de progression (« 15 / 126 »), sur la même ligne.
   final String? progressionTexte;
 
+  /// Taille du titre (20 dp par défaut ; 5.3.3 : 16 dp en saisie guidée). Deux lignes au plus, « … » au-delà.
+  final double tailleTitre;
+
   const NavyHeader({
     super.key,
     required this.title,
@@ -43,6 +46,7 @@ class NavyHeader extends StatelessWidget {
     this.wide = false,
     this.progression,
     this.retour,
+    this.tailleTitre = 20,
   });
 
   @override
@@ -81,9 +85,10 @@ class NavyHeader extends StatelessWidget {
                     Semantics(
                       header: true,
                       child: Text(title,
+                          key: const ValueKey('nv-titre-entete'),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold, height: 1.2)),
+                          style: TextStyle(color: Colors.white, fontSize: tailleTitre, fontWeight: FontWeight.bold, height: 1.2)),
                     ),
                     if (subtitle != null)
                       Text(subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Pal.headerMuted, fontSize: 13)),
@@ -419,6 +424,12 @@ class Chiffre extends StatelessWidget {
   final bool compact;
   const Chiffre(this.label, this.value, {super.key, this.couleur, this.compact = false});
 
+  /// 5.3.3 — Compact : lignes de hauteur FIXE (à l'échelle du texte). Un chiffre trop large est réduit (FittedBox)
+  /// sans que la tuile rapetisse : la carte garde la même hauteur d'un produit à l'autre (« Vendu à » : prix de vente,
+  /// plus long que le prix d'achat).
+  Widget _ligne(BuildContext context, double taille, Widget enfant) =>
+      compact ? SizedBox(height: MediaQuery.textScalerOf(context).scale(taille) * 1.15, child: enfant) : enfant;
+
   @override
   Widget build(BuildContext context) => Semantics(
         label: '$label : $value',
@@ -427,17 +438,25 @@ class Chiffre extends StatelessWidget {
           padding: EdgeInsets.symmetric(horizontal: 10, vertical: compact ? 4 : 8),
           decoration: BoxDecoration(color: context.nv.page, borderRadius: BorderRadius.circular(12)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(label, maxLines: 1, style: TextStyle(fontSize: 12.5, height: compact ? 1.15 : null, color: context.nv.gris)),
+            _ligne(
+              context,
+              12.5,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(label, maxLines: 1, style: TextStyle(fontSize: 12.5, height: compact ? 1.15 : null, color: context.nv.gris)),
+              ),
             ),
             if (!compact) const SizedBox(height: 2),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(value,
-                  style: TextStyle(fontSize: compact ? 18 : 19, height: compact ? 1.15 : null, fontWeight: FontWeight.bold, color: couleur ?? context.nv.encre)),
+            _ligne(
+              context,
+              18,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(value,
+                    style: TextStyle(fontSize: compact ? 18 : 19, height: compact ? 1.15 : null, fontWeight: FontWeight.bold, color: couleur ?? context.nv.encre)),
+              ),
             ),
           ]),
         ),
@@ -465,6 +484,9 @@ class NvScaffold extends StatelessWidget {
   /// Bouton fixé en bas du corps, au-dessus de la barre du bas (Collecte de l'accueil).
   final Widget? piedDeCorps;
 
+  /// Taille du titre de l'en-tête (voir [NavyHeader.tailleTitre]).
+  final double tailleTitre;
+
   const NvScaffold({
     super.key,
     required this.title,
@@ -482,6 +504,7 @@ class NvScaffold extends StatelessWidget {
     this.wide = false,
     this.rounded = true,
     this.retour,
+    this.tailleTitre = 20,
   });
 
   @override
@@ -497,6 +520,7 @@ class NvScaffold extends StatelessWidget {
         rounded: rounded && !avecMenu,
         wide: wide,
         progression: progression,
+        tailleTitre: tailleTitre,
         retour: avecMenu ? false : retour,
         children: header,
       ),

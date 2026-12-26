@@ -11,6 +11,12 @@
 // lettres ») : TOUCHER le champ fait de même que l'icône clavier — clavier texte affiché, recherche par nom. La
 // douchette ne touche jamais l'écran : la lecture d'un code (touches ou remplissage direct) est inchangée, et le
 // pavé numérique de la quantité garde son propre champ.
+// 5.3.3 (retour du pharmacien : « toucher la zone de recherche cache le pavé, mais le clavier ne s'affiche pas ») :
+// changer le type de clavier (« aucun » ↔ « texte ») d'une connexion déjà ouverte n'envoie que
+// `TextInput.updateConfig`, que le moteur Android de Flutter 3.32 NE TRAITE PAS (seuls setClient, show, hide…) :
+// Android gardait le type « aucun » et `TextInput.show` n'affichait rien. Désormais, à chaque bascule, la connexion
+// est fermée puis rouverte (champ en lecture seule pendant UNE image, focus gardé) : `TextInput.setClient` porte le
+// nouveau type, puis `TextInput.show`.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -63,6 +69,10 @@ class ChampDouchetteState extends State<ChampDouchette> {
   bool _clavier = false;
   Timer? _remplissage;
 
+  /// 5.3.3 — Vrai pendant UNE image à chaque bascule du clavier : connexion au clavier fermée, puis rouverte avec le
+  /// nouveau type (voir l'en-tête).
+  bool _reconnexion = false;
+
   /// Délai sans changement après lequel un texte posé par la douchette (remplissage direct, sans
   /// suffixe Entrée) est pris comme un code.
   static const Duration delaiRemplissage = Duration(milliseconds: 250);
@@ -95,7 +105,14 @@ class ChampDouchetteState extends State<ChampDouchette> {
   void basculerClavier([bool? afficher]) {
     final v = afficher ?? !_clavier;
     if (v == _clavier) return;
-    setState(() => _clavier = v);
+    setState(() {
+      _clavier = v;
+      _reconnexion = true;
+    });
+    // Image suivante : champ de nouveau modifiable → EditableText rouvre la connexion (setClient + show).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _reconnexion) setState(() => _reconnexion = false);
+    });
     if (v) {
       Douchette.instance.retirerChampScan(widget.focusNode);
     } else {
@@ -146,6 +163,9 @@ class ChampDouchetteState extends State<ChampDouchette> {
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
       keyboardType: _clavier ? TextInputType.text : TextInputType.none,
+      readOnly: _reconnexion,
+      // Lecture seule d'une image : curseur gardé (aspect inchangé).
+      showCursor: _reconnexion ? true : null,
       textInputAction: TextInputAction.search,
       inputFormatters: [const _GsVisible(), LengthLimitingTextInputFormatter(CodeScan.maxLongueur)],
       onSubmitted: _soumettre,

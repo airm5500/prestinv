@@ -62,7 +62,7 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
   bool _pendingVu = false;
 
   /// 5.3.2 — Liste du haut (champ de scan, filtre, carte produit). Quand elle ne tient pas en hauteur (très petit
-  /// écran ET texte agrandi), elle est calée en bas : les tuiles Stock théorique / Déjà compté / Prix achat passent
+  /// écran ET texte agrandi), elle est calée en bas : les tuiles Stock théorique / Déjà compté / Vendu à passent
   /// avant le haut du champ de scan, qui glisse sous l'en-tête (il garde le focus de la douchette).
   final _liste = ScrollController();
   static const _margesBasListe = 8.0 + 2.0;
@@ -131,8 +131,22 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
     }
   }
 
+  /// 5.3.3 — Produit déjà compté (« Déjà compté » non vide : quantité affichée, ou « ••• » si masquée).
+  bool _dejaCompte(EntryProvider provider, Product p) => p.dtUpdated != null || provider.isProductTouched(p.id);
+
+  /// 5.3.3 — Passage au produit suivant SANS saisie (Suivant, ou OK / Entrée avec la quantité vide) : seulement si le
+  /// produit est déjà compté (revoir sans ressaisir) et s'il y a un produit suivant.
+  bool _suivantSansSaisie(EntryProvider provider, Product? p) =>
+      p != null && _dejaCompte(provider, p) && provider.currentProductIndex < provider.totalProducts - 1;
+
   Future<void> _validerEtAvancer() async {
     final provider = entry;
+    // 5.3.3 : OK / Entrée sans quantité sur un produit déjà compté → produit suivant, rien n'est envoyé (même règle
+    // que le bouton Suivant). Produit non compté : « Veuillez saisir une quantité. », comme avant.
+    if (_quantite.trim().isEmpty && _suivantSansSaisie(provider, provider.currentProduct)) {
+      provider.nextProduct(inventoryId);
+      return;
+    }
     final e = SaisieInput.erreurQuantite(_quantite);
     if (e != null) {
       setState(() => _erreur = e);
@@ -555,11 +569,53 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
 
   /// Hauteur réservée au nom du produit : TOUJOURS deux lignes (calculée avec l'échelle du texte),
   /// pour que rien ne bouge entre un nom court et un nom long. 5.3.2 : 16 dp × 1,15 (19 × 1,2 avant) — carte
-  /// compactée pour que les tuiles Stock théorique / Déjà compté / Prix achat soient entières sur un téléphone.
+  /// compactée pour que les tuiles Stock théorique / Déjà compté / Vendu à (Prix achat avant 5.3.3) soient entières
+  /// sur un téléphone.
   static const _tailleNom = 16.0, _interligneNom = 1.15;
 
   /// 5.3.2 — Place gardée à droite du nom pour l'icône « note » (48 dp de toucher, posée sur le coin de la carte).
   static const _placeNote = 40.0;
+
+  /// 5.3.3 — « CIP … · Acheté à : … » (prix d'achat). Espaces insécables dans « Acheté à : 1 790 F » : s'il faut deux
+  /// lignes, la coupure tombe après « · ». Hauteur RÉSERVÉE, la même pour tous les produits du rayon (rien ne bouge
+  /// d'un produit à l'autre) : deux lignes si le cas le plus long du rayon (CIP le plus long, prix d'achat le plus
+  /// élevé) ne tient pas sur une ligne à cette largeur et à cette taille de texte (360 dp, texte × 1,3), une sinon.
+  /// Jamais tronquée.
+  static const _tailleCip = 13.0, _interligneCip = 1.2;
+  static String texteCip(String cip, num prixAchat) => 'CIP $cip · Acheté\u00A0à\u00A0:\u00A0${francs(prixAchat)}';
+
+  Widget _ligneCip(BuildContext context, EntryProvider provider, Product p) {
+    var cipMax = p.produitCip.length;
+    num prixMax = p.produitPrixAchat;
+    for (final x in provider.allProducts) {
+      if (x.produitCip.length > cipMax) cipMax = x.produitCip.length;
+      if (x.produitPrixAchat > prixMax) prixMax = x.produitPrixAchat;
+    }
+    final echelle = MediaQuery.textScalerOf(context);
+    return LayoutBuilder(builder: (context, c) {
+      // Style ambiant du corps (Roboto), lu SOUS le Scaffold (contexte du LayoutBuilder) : la mesure se fait avec la
+      // police réellement dessinée.
+      final style = DefaultTextStyle.of(context).style.merge(TextStyle(color: context.nv.gris, fontSize: _tailleCip, height: _interligneCip));
+      final pire = TextPainter(
+        text: TextSpan(text: texteCip('0' * cipMax, prixMax), style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: echelle,
+        maxLines: 1,
+      )..layout(maxWidth: c.maxWidth);
+      final lignes = pire.didExceedMaxLines ? 2 : 1;
+      pire.dispose();
+      return SizedBox(
+        key: const ValueKey('nv-ligne-cip'),
+        height: echelle.scale(_tailleCip) * _interligneCip * lignes,
+        child: Text(texteCip(p.produitCip, p.produitPrixAchat),
+            key: const ValueKey('nv-texte-cip'),
+            maxLines: lignes,
+            softWrap: true,
+            strutStyle: const StrutStyle(fontSize: _tailleCip, height: _interligneCip, forceStrutHeight: true),
+            style: style),
+      );
+    });
+  }
 
   Widget _carteProduit(BuildContext context, EntryProvider provider, Product p, AppConfig appConfig) {
     final nv = context.nv;
@@ -572,7 +628,7 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         // 5.3.0 : icône « note » à droite du nom, loin du pavé et de la quantité (masquée sur un serveur ancien :
-        // la carte reste identique). 5.3.2 : posée en haut à droite au-dessus du nom et de la ligne CIP / PV
+        // la carte reste identique). 5.3.2 : posée en haut à droite au-dessus du nom et de la ligne CIP / Acheté à
         // (zone de toucher 48 × 48 dp inchangée) au lieu d'imposer 48 dp de haut à la ligne du nom.
         Stack(children: [
           Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -589,10 +645,11 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
                     style: TextStyle(fontSize: _tailleNom, fontWeight: FontWeight.w800, color: nv.encre, height: _interligneNom)),
               ),
             ),
+            // 5.3.3 (demande du pharmacien) : prix d'ACHAT sous le nom (« Acheté à : … ») ; le prix de vente passe dans
+            // la 3e tuile (« Vendu à »).
             Padding(
               padding: const EdgeInsets.only(right: _placeNote),
-              child: Text('CIP ${p.produitCip} · PV ${francs(p.produitPrixUni)}',
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: nv.gris, fontSize: 13, height: 1.2)),
+              child: _ligneCip(context, provider, p),
             ),
             ApercuCommentaire(inventoryId: inventoryId, product: p, reserver: true),
           ]),
@@ -607,8 +664,31 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
           ],
           Expanded(child: Chiffre('Déjà compté', dejaCompte, compact: true, couleur: touche ? nv.action : null, key: const ValueKey('nv-deja-compte'))),
           const SizedBox(width: 8),
-          Expanded(child: Chiffre('Prix achat', francs(p.produitPrixAchat), compact: true)),
+          // 5.3.3 : prix de VENTE (« Prix achat » avant ; le prix d'achat est sur la ligne CIP · Acheté à).
+          Expanded(child: Chiffre('Vendu à', francs(p.produitPrixUni), compact: true, key: const ValueKey('nv-vendu-a'))),
         ]),
+      ]),
+    );
+  }
+
+  /// 5.3.3 — Précédent / Suivant : marges intérieures de 8 dp (place pour « Aller à » sans réduire leurs libellés).
+  static final _styleNavigation = OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8));
+
+  /// 5.3.3 — Bouton « Aller à » de la rangée Précédent / Suivant : icône au-dessus du libellé (étroit : la rangée tient
+  /// à 360 dp avec le texte × 1,3), même hauteur que ses voisins, 48 dp de toucher au moins.
+  Widget _boutonAllerA(BuildContext context) {
+    final nv = context.nv;
+    return OutlinedButton(
+      key: const ValueKey('nv-aller-a'),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(56, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        side: BorderSide(color: nv.ligne),
+      ),
+      onPressed: _allerA,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.find_in_page_outlined, size: 20, color: nv.action),
+        Text('Aller à', maxLines: 1, style: TextStyle(fontSize: 11, height: 1.1, fontWeight: FontWeight.w700, color: nv.action)),
       ]),
     );
   }
@@ -802,19 +882,20 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
       // Quantité tapée ÉPINGLÉE juste au-dessus du pavé, hors de la liste qui défile : toujours visible
       // sans défilement, quel que soit l'écran (640 dp de haut, texte agrandi) et même pendant la
       // recherche par nom (clavier système ouvert, pavé masqué). Maquette : quantité puis Précédent ·
-      // Récapitulatif · Suivant, juste au-dessus du pavé. 4.15.2 (retour du pharmacien) : AUCUN rappel du
+      // Récapitulatif · Suivant, juste au-dessus du pavé (5.3.3 : « Aller à » entre Récapitulatif et Suivant). 4.15.2 (retour du pharmacien) : AUCUN rappel du
       // nom dans le champ de quantité — le nom est en haut, dans la carte produit (un seul endroit).
       final boutons =
         Row(children: [
             Expanded(
               child: OutlinedButton.icon(
                 key: const ValueKey('nv-precedent'),
+                style: _styleNavigation,
                 onPressed: provider.currentProductIndex > 0 ? () => provider.previousProduct(inventoryId) : null,
                 icon: const Icon(Icons.chevron_left),
                 label: const FittedBox(fit: BoxFit.scaleDown, child: Text('Précédent')),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             IconButton.outlined(
               key: const ValueKey('nv-recap'),
               tooltip: 'Récapitulatif du rayon',
@@ -822,11 +903,19 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
               onPressed: _recap,
               icon: Icon(Icons.list_alt, color: context.nv.action),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
+            // 5.3.3 (demande du pharmacien) : « Aller à » entre Précédent et Suivant — même fonction et même icône que
+            // « Aller au produit… » du menu ⋮ (position, nom ou code). Le bouton rond (récapitulatif du rayon) reste.
+            _boutonAllerA(context),
+            const SizedBox(width: 6),
             Expanded(
               child: OutlinedButton.icon(
                 key: const ValueKey('nv-suivant'),
-                onPressed: provider.currentProductIndex < provider.totalProducts - 1 ? () => provider.nextProduct(inventoryId) : null,
+                style: _styleNavigation,
+                // 5.3.3 : grisé tant que « Quantité comptée » est vide, sauf produit déjà compté (revoir sans ressaisir).
+                onPressed: provider.currentProductIndex < provider.totalProducts - 1 && (_quantite.isNotEmpty || _dejaCompte(provider, p))
+                    ? () => provider.nextProduct(inventoryId)
+                    : null,
                 icon: const Icon(Icons.chevron_right),
                 label: const FittedBox(fit: BoxFit.scaleDown, child: Text('Suivant')),
               ),
@@ -869,6 +958,9 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
       },
       child: NvScaffold(
         title: rayon == null ? 'Rayon' : libelleRayon(rayon),
+        // 5.3.3 (demande du pharmacien) : code et nom de l'emplacement plus petits (16 dp au lieu de 20), deux lignes
+        // au plus avec « … » : de la hauteur gagnée pour la carte. Progression « n / total » et nuage inchangés.
+        tailleTitre: tailleTitreSaisie,
         wide: true,
         progression: p == null || total == 0 ? null : position / total,
         progressionTexte: p == null || total == 0 ? null : '$position / $total',
@@ -897,6 +989,9 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
     );
   }
 }
+
+/// 5.3.3 — Taille du titre (code et nom de l'emplacement) de la saisie guidée ; 20 dp sur les autres écrans.
+const tailleTitreSaisie = 16.0;
 
 /// Bleu du filtre (maquette : #1F5FBF), contrasté sur le fond de page et sur le fond « info ».
 const bleuFiltre = Color(0xFF1F5FBF);
