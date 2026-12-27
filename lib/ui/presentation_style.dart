@@ -3,6 +3,8 @@
 // (lib/widgets/presentation_style.dart : NavyHeader, SoftCard, KpiTile, StatusBadge, ThinProgress,
 // SegmentedPills, PresentationScaffold), mêmes conventions, plus le mode sombre (couleurs lues dans
 // `context.nv`) et des cibles tactiles de 48 dp au moins.
+import 'dart:math' as math;
+
 import 'package:prestinv/widgets/bandeau_attente_serveur.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -34,6 +36,10 @@ class NavyHeader extends StatelessWidget {
   /// Taille du titre (20 dp par défaut ; 5.3.3 : 16 dp en saisie guidée). Deux lignes au plus, « … » au-delà.
   final double tailleTitre;
 
+  /// 5.3.4 — Panneau latéral (téléphone couché, écran avec des [children]) : en-tête sur toute la hauteur, à gauche du
+  /// corps, contenu défilant si besoin (voir [NvScaffold]).
+  final bool lateral;
+
   const NavyHeader({
     super.key,
     required this.title,
@@ -47,23 +53,24 @@ class NavyHeader extends StatelessWidget {
     this.progression,
     this.retour,
     this.tailleTitre = 20,
+    this.lateral = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final canPop = retour ?? (Navigator.of(context).canPop() && !EmbeddedPane.of(context));
-    final inset = Responsive.sideInset(context, wide: wide);
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
-      child: Container(
-        decoration: BoxDecoration(
-          color: context.nv.entete,
-          borderRadius: rounded ? const BorderRadius.vertical(bottom: Radius.circular(24)) : null,
-        ),
-        child: SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(4 + inset, 4, 4 + inset, 14),
+    final inset = lateral ? 0.0 : Responsive.sideInset(context, wide: wide);
+    // 5.3.4 — Téléphone couché (en-tête en haut) : marges réduites, « n / total » sur la ligne du titre, barre de
+    // progression fine : la hauteur gagnée va au corps (pavé de la saisie guidée entier sans défilement).
+    final serre = !lateral && Responsive.paysageSerre(context);
+    final texteProgression = progressionTexte == null
+        ? null
+        : Text(progressionTexte!,
+            key: const ValueKey('nv-progression-texte'), style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600));
+    final contenu = Padding(
+            padding: lateral
+                ? const EdgeInsets.fromLTRB(4, 4, 8, 14)
+                : (serre ? EdgeInsets.fromLTRB(4 + inset, 0, 4 + inset, 6) : EdgeInsets.fromLTRB(4 + inset, 4, 4 + inset, 14)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(children: [
                 if (canPop)
@@ -91,38 +98,50 @@ class NavyHeader extends StatelessWidget {
                           style: TextStyle(color: Colors.white, fontSize: tailleTitre, fontWeight: FontWeight.bold, height: 1.2)),
                     ),
                     if (subtitle != null)
-                      Text(subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Pal.headerMuted, fontSize: 13)),
+                      // 5.3.4 : trois lignes au plus (texte × 1,3), une seule couché.
+                      Text(subtitle!, maxLines: serre ? 1 : 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Pal.headerMuted, fontSize: 13)),
                   ]),
                 ),
+                if (serre && progression != null && texteProgression != null) ...[texteProgression, const SizedBox(width: 6)],
                 ...actions,
               ]),
               if (progression != null)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                  padding: EdgeInsets.fromLTRB(12, serre ? 2 : 10, 12, 0),
                   child: Row(children: [
                     Expanded(
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(4),
                         child: LinearProgressIndicator(
                           value: progression!.clamp(0, 1),
-                          minHeight: 6,
+                          minHeight: serre ? 4 : 6,
                           backgroundColor: Colors.white.withValues(alpha: 0.18),
                           color: Pal.amber,
                         ),
                       ),
                     ),
-                    if (progressionTexte != null) ...[
+                    if (!serre && texteProgression != null) ...[
                       const SizedBox(width: 10),
-                      Text(progressionTexte!,
-                          key: const ValueKey('nv-progression-texte'),
-                          style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                      texteProgression,
                     ],
                   ]),
                 ),
-              for (final c in children) Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 0), child: c),
+              for (final c in children) Padding(padding: EdgeInsets.fromLTRB(12, serre ? 6 : 12, 12, 0), child: c),
             ]),
-          ),
+          );
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Container(
+        decoration: BoxDecoration(
+          color: context.nv.entete,
+          borderRadius: lateral
+              ? const BorderRadius.horizontal(right: Radius.circular(24))
+              : (rounded ? const BorderRadius.vertical(bottom: Radius.circular(24)) : null),
         ),
+        child: lateral
+            ? SafeArea(
+                bottom: false, right: false, child: SingleChildScrollView(key: const ValueKey('nv-entete-laterale'), child: EnteteLaterale(child: contenu)))
+            : SafeArea(bottom: false, child: contenu),
       ),
     );
   }
@@ -147,36 +166,78 @@ class ActionEntete extends StatelessWidget {
       );
 }
 
+/// 5.3.4 — Signale aux tuiles qu'elles sont dans l'en-tête en panneau latéral (téléphone couché).
+class EnteteLaterale extends InheritedWidget {
+  const EnteteLaterale({super.key, required super.child});
+
+  static bool of(BuildContext context) => context.getInheritedWidgetOfExactType<EnteteLaterale>() != null;
+
+  @override
+  bool updateShouldNotify(EnteteLaterale oldWidget) => false;
+}
+
 /// Tuile de chiffre clé dans l'en-tête bleu.
 class KpiTile extends StatelessWidget {
   final String value;
   final String label;
   final bool highlight;
-  const KpiTile(this.value, this.label, {super.key, this.highlight = false});
+
+  /// 5.3.4 — Sur une ligne : libellé à gauche, chiffre à droite (panneau latéral, une tuile par ligne).
+  final bool enLigne;
+  const KpiTile(this.value, this.label, {super.key, this.highlight = false, this.enLigne = false});
 
   @override
-  Widget build(BuildContext context) => Semantics(
+  Widget build(BuildContext context) {
+    final styleLibelle = TextStyle(fontSize: 12, color: highlight ? Pal.onAmber : const Color(0xFFDCE6F2), fontWeight: highlight ? FontWeight.w600 : null);
+    final chiffre = Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: highlight ? Pal.onAmber : Colors.white));
+    return Semantics(
         label: '$label : $value',
         excludeSemantics: true,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: EdgeInsets.symmetric(horizontal: 10, vertical: enLigne ? 6 : 8),
           decoration: BoxDecoration(
             color: highlight ? Pal.amber : Colors.white.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(14),
           ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: highlight ? Pal.onAmber : const Color(0xFFDCE6F2), fontWeight: highlight ? FontWeight.w600 : null)),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: highlight ? Pal.onAmber : Colors.white)),
-            ),
-          ]),
+          child: enLigne
+              ? Row(children: [
+                  Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: styleLibelle.copyWith(fontSize: 13))),
+                  const SizedBox(width: 8),
+                  Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: chiffre)),
+                ])
+              : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  // 5.3.4 : libellé réduit s'il manque de place (texte × 1,3), jamais coupé (« Manquants (F) »).
+                  FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(label, maxLines: 1, style: styleLibelle)),
+                  FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: chiffre),
+                ]),
         ),
       );
+  }
+}
+
+/// 5.3.4 — Rangée de tuiles de chiffres clés de l'en-tête : côte à côte (comme avant) ; dans l'en-tête en panneau
+/// latéral (téléphone couché, panneau étroit), l'une sous l'autre, chacune sur une ligne (libellés entiers).
+class RangeeKpi extends StatelessWidget {
+  final List<KpiTile> tuiles;
+  const RangeeKpi(this.tuiles, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (EnteteLaterale.of(context)) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (var i = 0; i < tuiles.length; i++) ...[
+          if (i > 0) const SizedBox(height: 6),
+          KpiTile(tuiles[i].value, tuiles[i].label, highlight: tuiles[i].highlight, enLigne: true),
+        ],
+      ]);
+    }
+    return Row(children: [
+      for (var i = 0; i < tuiles.length; i++) ...[
+        if (i > 0) const SizedBox(width: 8),
+        Expanded(child: tuiles[i]),
+      ],
+    ]);
+  }
 }
 
 /// Pastille d'état : libellé + couleur (jamais la couleur seule).
@@ -321,8 +382,9 @@ class SectionTitre extends StatelessWidget {
           Expanded(
             child: Semantics(
               header: true,
+              // 5.3.4 : deux lignes au plus (texte × 1,3 : « PAR EMPLACEMENT (TOUCHER POUR LE DÉTAIL) » était coupé).
               child: Text(texte.toUpperCase(),
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, letterSpacing: 0.8, color: context.nv.gris)),
             ),
@@ -487,6 +549,9 @@ class NvScaffold extends StatelessWidget {
   /// Taille du titre de l'en-tête (voir [NavyHeader.tailleTitre]).
   final double tailleTitre;
 
+  /// 5.3.4 — Faux : en-tête toujours en haut, même couché (ex. champ de recherche seul dans l'en-tête).
+  final bool lateralPaysage;
+
   const NvScaffold({
     super.key,
     required this.title,
@@ -505,11 +570,73 @@ class NvScaffold extends StatelessWidget {
     this.rounded = true,
     this.retour,
     this.tailleTitre = 20,
+    this.lateralPaysage = true,
   });
+
+  /// 5.3.4 — Largeur du panneau latéral de l'en-tête (téléphone couché).
+  static double largeurPanneau(double largeurEcran) => math.min(320, largeurEcran * 0.42);
+
+  /// 5.3.4 — Téléphone couché et écran avec des chiffres / cartes d'en-tête ([header] non vide) : l'en-tête bleu passe
+  /// en panneau à gauche, sur toute la hauteur (sinon il prenait presque toute la hauteur : liste invisible).
+  static bool enteteLaterale(BuildContext context, {required bool avecEntete}) =>
+      avecEntete && Responsive.paysageSerre(context) && !Responsive.isExpanded(context);
+
+  /// 5.3.4 — Colonnes de cartes du corps, à la largeur réelle du corps (panneau latéral déduit).
+  static int colonnesCorps(BuildContext context, {required bool avecEntete, int compact = 1, int medium = 2, int expanded = 3}) {
+    final w = MediaQuery.sizeOf(context).width;
+    final corps = enteteLaterale(context, avecEntete: avecEntete) ? w - largeurPanneau(w) : w;
+    return switch (Responsive.classOf(corps)) {
+      WindowClass.compact => compact,
+      WindowClass.medium => medium,
+      WindowClass.expanded => expanded,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
     final avecMenu = menuLateral != null && Responsive.isExpanded(context);
+    if (!avecMenu && lateralPaysage && enteteLaterale(context, avecEntete: header.isNotEmpty)) {
+      final w = MediaQuery.sizeOf(context).width;
+      return Scaffold(
+        backgroundColor: context.nv.page,
+        bottomNavigationBar: bottomNavigationBar == null ? null : BottomBarWidth(wide: wide, child: bottomNavigationBar!),
+        floatingActionButton: floatingActionButton,
+        body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SizedBox(
+            width: largeurPanneau(w),
+            child: NavyHeader(
+              title: title,
+              subtitle: subtitle,
+              surtitre: surtitre,
+              progressionTexte: progressionTexte,
+              actions: actions,
+              progression: progression,
+              tailleTitre: tailleTitre,
+              retour: retour,
+              lateral: true,
+              children: header,
+            ),
+          ),
+          Expanded(
+            child: MediaQuery.removePadding(
+              context: context,
+              removeLeft: true,
+              child: PaneSize(
+                child: SafeArea(
+                  left: false,
+                  bottom: false,
+                  child: Column(children: [
+                    const BandeauAttenteServeur(),
+                    Expanded(child: body),
+                    if (piedDeCorps != null) piedDeCorps!,
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ]),
+      );
+    }
     final colonne = Column(children: [
       NavyHeader(
         title: title,

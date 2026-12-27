@@ -21,6 +21,7 @@ import 'package:prestinv/scan/code_scan.dart';
 import 'package:prestinv/scan/douchette.dart';
 import 'package:prestinv/scan/retour_scan.dart';
 import 'package:prestinv/ui/clavier.dart';
+import 'package:prestinv/ui/responsive.dart';
 import 'package:prestinv/ui/ecrans/commentaire_ligne.dart';
 import 'package:prestinv/ui/dialogues.dart';
 import 'package:prestinv/ui/etats.dart';
@@ -311,7 +312,7 @@ Future<void> ouvrirFeuilleQuantite(BuildContext context, ContexteFeuille c, Prod
       isDismissible: false,
       enableDrag: false,
       useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 640),
+      constraints: BoxConstraints(maxWidth: Responsive.isCompact(context) || Responsive.paysageSerre(context) ? double.infinity : 640),
       builder: (ctx) {
         feuilleCtx = ctx;
         return _Liberer(
@@ -385,14 +386,16 @@ class _FeuilleQuantite extends StatelessWidget {
     final choixSurFeuille = config.isCumulEnabled && correction == null && dejaCompte != null;
     // 5.1.0 : déjà compté, quantité non communiquée : « Remplacer » seul sur la feuille.
     final remplacerSeul = config.isCumulEnabled && correction == null && dejaCompte == null && dejaCompteMasque;
+    // 5.3.4 : téléphone couché → informations à gauche, pavé entier à droite (MiseEnPageSaisie).
+    final couche = Responsive.paysageSerre(context);
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SingleChildScrollView(
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      child: MiseEnPageSaisie(
+        infos: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           // Champ de scan invisible : garde le focus pendant la feuille (douchette en remplissage direct).
           SizedBox(width: 1, height: 1, child: Opacity(opacity: 0, child: catcher)),
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
+            padding: EdgeInsets.fromLTRB(18, couche ? 12 : 0, couche ? 10 : 18, couche ? 8 : 0),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               // 5.3.0 : icône « note » à droite du nom, hors du pavé (noter sans revenir à la liste).
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -523,12 +526,12 @@ class _FeuilleQuantite extends StatelessWidget {
                   '${config.isCumulEnabled ? ' ; déjà compté : Remplacer ou Ajouter, jamais d\'écrasement silencieux' : ''}.'),
             ]),
           ),
-          NvPave(onKey: (k) => onKey(k), hauteur: NvPave.hauteurPour(context)),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: TextButton(key: const ValueKey('nv-feuille-annuler'), onPressed: onAnnuler, child: Text('Annuler', style: TextStyle(color: nv.erreur.fg))),
-          ),
         ]),
+        pave: (h) => NvPave(onKey: (k) => onKey(k), hauteur: h),
+        pied: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: TextButton(key: const ValueKey('nv-feuille-annuler'), onPressed: onAnnuler, child: Text('Annuler', style: TextStyle(color: nv.erreur.fg))),
+        ),
       ),
     );
   }

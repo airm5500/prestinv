@@ -45,6 +45,15 @@ class Responsive {
     return m == null ? 0 : math.max(0, (w - m) / 2);
   }
 
+  /// 5.3.4 — Hauteur sous laquelle un écran couché est « serré » (téléphone en paysage : 360 dp de haut, barre d'état
+  /// comprise ; tablette en paysage : 800 dp, non concernée).
+  static const double paysageHauteurMax = 500;
+
+  /// 5.3.4 — Téléphone couché (plus large que haut, moins de [paysageHauteurMax] dp de haut) : en-têtes réduits,
+  /// pavé numérique à côté des informations au lieu de dessous (retour du pharmacien : pavé caché en paysage).
+  static bool paysageSerre(BuildContext context) => estPaysageSerre(MediaQuery.sizeOf(context));
+  static bool estPaysageSerre(Size s) => s.width > s.height && s.height < paysageHauteurMax;
+
   /// Nombre de colonnes d'une liste de cartes : 1 / 2 / 3.
   static int columns(BuildContext context, {int compact = 1, int medium = 2, int expanded = 3}) => switch (of(context)) {
         WindowClass.compact => compact,

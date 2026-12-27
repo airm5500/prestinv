@@ -12,7 +12,13 @@ minimum_sunmi: 4.8.5+4
 |---|---|---|---|
 | 4.8.5 | 4 | à compléter | dernière version publiée connue |
 
-Version en préparation (pas encore publiée) : **5.3.3+34** (`pubspec.yaml`) : saisie guidée — tuile « Vendu à » (prix
+Version en préparation (pas encore publiée) : **5.3.4+35** (`pubspec.yaml`) : correction des écarts — toucher pour
+saisir un écart ne faisait parfois plus rien (correction verrouillée par l'envoi lent d'une correction fermée par la
+touche retour) ; téléphone couché : informations à gauche, pavé entier à droite, sans défilement (correction des écarts,
+restants, scan continu, collecte, saisie guidée) ; en-tête des listes en panneau latéral couché ; libellés coupés au
+texte × 1,3 corrigés (voir `docs/NOTE_VERSION_5.3.4.md`).
+
+Avant : **5.3.3+34** : saisie guidée — tuile « Vendu à » (prix
 de vente) et ligne « CIP … · Acheté à : … » (prix d'achat, deux lignes plutôt que tronquée) ; toucher la zone de
 recherche ouvre enfin le clavier du téléphone (type de clavier transmis par une nouvelle connexion, `updateConfig`
 ignoré par Android) ; bouton « Aller à » entre Précédent et Suivant ; « Suivant » grisé tant que rien n'est saisi

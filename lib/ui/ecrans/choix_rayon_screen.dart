@@ -113,6 +113,8 @@ class _NvChoixRayonScreenState extends State<NvChoixRayonScreen> {
           }),
         ),
       ],
+      // 5.3.4 : seul le champ de recherche est dans l'en-tête : il reste en haut, même couché.
+      lateralPaysage: false,
       header: [
         if (_recherche)
           TextField(

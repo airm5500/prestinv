@@ -222,7 +222,7 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
         ),
       );
     } else {
-      final cols = Responsive.columns(context, compact: 1, medium: 2, expanded: 2);
+      final cols = NvScaffold.colonnesCorps(context, avecEntete: true, compact: 1, medium: 2, expanded: 2);
       corps = ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
         if (widget.retourSaisie) const Aide('Toucher une ligne : retour à la saisie sur ce produit.'),
         ...cardColumn([
@@ -283,13 +283,11 @@ class _NvRecapScreenState extends State<NvRecapScreen> {
       ],
       header: [
         ...filtres,
-        Row(children: [
+        RangeeKpi([
           // 5.1.0 : total non calculable (quantité non communiquée) → « — », jamais 0.
-          Expanded(child: KpiTile(t.achat == null ? '—' : francs(t.achat!), 'Total achat')),
-          const SizedBox(width: 8),
-          Expanded(child: KpiTile(t.vente == null ? '—' : francs(t.vente!), 'Total vente')),
-          const SizedBox(width: 8),
-          Expanded(child: KpiTile(t.ecart == null ? '—' : francs(t.ecart!, signeExplicite: true), 'Écart valorisé', highlight: true)),
+          KpiTile(t.achat == null ? '—' : francs(t.achat!), 'Total achat'),
+          KpiTile(t.vente == null ? '—' : francs(t.vente!), 'Total vente'),
+          KpiTile(t.ecart == null ? '—' : francs(t.ecart!, signeExplicite: true), 'Écart valorisé', highlight: true),
         ]),
       ],
       body: corps,
@@ -336,7 +334,8 @@ class _SegmentsRecap extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                         child: Text(libelles[f.index],
                             textAlign: TextAlign.center,
-                            maxLines: 2,
+                            // 5.3.4 : panneau latéral (téléphone couché), étroit : trois lignes (compte jamais coupé).
+                            maxLines: EnteteLaterale.of(context) ? 3 : 2,
                             style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: f == selection ? FontWeight.bold : FontWeight.w500,

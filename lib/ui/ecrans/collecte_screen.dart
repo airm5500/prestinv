@@ -232,18 +232,19 @@ class _NvCollecteScreenState extends State<NvCollecteScreen> {
         isDismissible: false,
         enableDrag: false,
         useSafeArea: true,
-        constraints: const BoxConstraints(maxWidth: 640),
+        constraints: BoxConstraints(maxWidth: Responsive.isCompact(context) || Responsive.paysageSerre(context) ? double.infinity : 640),
         builder: (ctx) {
           fctx = ctx;
           return StatefulBuilder(builder: (ctx, set) {
             maj = set;
             final nv = ctx.nv;
             // Clavier système ouvert (code tapé à la main) : la feuille remonte au-dessus de lui.
-            return SingleChildScrollView(
-              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+            // 5.3.4 : téléphone couché → informations à gauche, pavé entier à droite (MiseEnPageSaisie).
+            final couche = Responsive.paysageSerre(ctx);
+            return MiseEnPageSaisie(
+              paddingDefilement: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+                infos: Padding(
+                  padding: EdgeInsets.fromLTRB(18, couche ? 12 : 0, couche ? 10 : 18, 10),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Text('Ajout à la collecte', style: TextStyle(color: nv.gris)),
                     Text('Code $code', key: const ValueKey('nv-collecte-code'), maxLines: 2, overflow: TextOverflow.ellipsis,
@@ -253,12 +254,11 @@ class _NvCollecteScreenState extends State<NvCollecteScreen> {
                     AfficheQuantite(label: 'Quantité', valeur: saisie),
                   ]),
                 ),
-                NvPave(onKey: touche, hauteur: NvPave.hauteurPour(ctx)),
-                Padding(
+                pave: (h) => NvPave(onKey: touche, hauteur: h),
+                pied: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text('Annuler', style: TextStyle(color: nv.erreur.fg))),
                 ),
-              ]),
             );
           });
         },
@@ -304,7 +304,7 @@ class _NvCollecteScreenState extends State<NvCollecteScreen> {
     final nv = context.nv;
     final nonVersees = _nonVersees;
     final unites = nonVersees.fold<int>(0, (s, i) => s + i.quantity);
-    final cols = Responsive.columns(context, compact: 1, medium: 2, expanded: 3);
+    final cols = NvScaffold.colonnesCorps(context, avecEntete: true, compact: 1, medium: 2, expanded: 3);
     final acces = accesCreationDe(context);
     final panneau = nonVersees.isEmpty
         ? null
@@ -366,12 +366,10 @@ class _NvCollecteScreenState extends State<NvCollecteScreen> {
         ),
       ],
       header: [
-        Row(children: [
-          Expanded(child: KpiTile('${nonVersees.length}', 'À verser')),
-          const SizedBox(width: 8),
-          Expanded(child: KpiTile('$unites', 'Unités')),
-          const SizedBox(width: 8),
-          Expanded(child: KpiTile('${_items.length - nonVersees.length}', 'Versés')),
+        RangeeKpi([
+          KpiTile('${nonVersees.length}', 'À verser'),
+          KpiTile('$unites', 'Unités'),
+          KpiTile('${_items.length - nonVersees.length}', 'Versés'),
         ]),
       ],
       body: _chargement

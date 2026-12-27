@@ -346,16 +346,17 @@ class _NvRestantsScreenState extends State<NvRestantsScreen> {
         isDismissible: false,
         enableDrag: false,
         useSafeArea: true,
-        constraints: const BoxConstraints(maxWidth: 640),
+        constraints: BoxConstraints(maxWidth: Responsive.isCompact(context) || Responsive.paysageSerre(context) ? double.infinity : 640),
         builder: (ctx) {
           feuilleCtx = ctx;
           return StatefulBuilder(builder: (ctx, set) {
             maj = set;
             final nv = ctx.nv;
-            return SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+            // 5.3.4 : téléphone couché → informations à gauche, pavé entier à droite (MiseEnPageSaisie).
+            final couche = Responsive.paysageSerre(ctx);
+            return MiseEnPageSaisie(
+                infos: Padding(
+                  padding: EdgeInsets.fromLTRB(18, couche ? 12 : 0, couche ? 10 : 18, 8),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Text(p.produitName, key: const ValueKey('nv-restant-produit'), maxLines: 2, overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: nv.encre)),
@@ -367,11 +368,11 @@ class _NvRestantsScreenState extends State<NvRestantsScreen> {
                       Expanded(child: Chiffre('Prix achat', francs(p.produitPrixAchat))),
                     ]),
                     const SizedBox(height: 10),
-                    AfficheQuantite(label: 'Quantité comptée', valeur: saisie, erreur: erreur),
+                    AfficheQuantite(label: 'Quantité comptée', valeur: saisie, erreur: erreur, compact: couche),
                   ]),
                 ),
-                NvPave(ok: 'Enregistrer', okActif: !envoi, onKey: (k) => touche(ctx, k), hauteur: NvPave.hauteurPour(ctx)),
-                Padding(
+                pave: (h) => NvPave(ok: 'Enregistrer', okActif: !envoi, onKey: (k) => touche(ctx, k), hauteur: h),
+                pied: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: TextButton(
                     key: const ValueKey('nv-restant-annuler'),
@@ -379,7 +380,6 @@ class _NvRestantsScreenState extends State<NvRestantsScreen> {
                     child: Text('Annuler', style: TextStyle(color: nv.erreur.fg)),
                   ),
                 ),
-              ]),
             );
           });
         },
@@ -401,7 +401,7 @@ class _NvRestantsScreenState extends State<NvRestantsScreen> {
     final nv = context.nv;
     final config = context.watch<AppConfig>();
     context.watch<EntryProvider>();
-    final cols = Responsive.columns(context, compact: 1, medium: 2, expanded: 3);
+    final cols = NvScaffold.colonnesCorps(context, avecEntete: true, compact: 1, medium: 2, expanded: 3);
 
     final filtres = Wrap(spacing: 8, runSpacing: 8, children: [
       ActionChip(
@@ -506,10 +506,9 @@ class _NvRestantsScreenState extends State<NvRestantsScreen> {
       wide: true,
       actions: [ActionEntete(icon: Icons.refresh, tooltip: 'Actualiser la liste', onPressed: _charger)],
       header: [
-        Row(children: [
-          Expanded(child: KpiTile(_chargement ? '…' : '${_tous.length}', 'Produits restants', highlight: !_chargement && _tous.isNotEmpty)),
-          const SizedBox(width: 8),
-          Expanded(child: KpiTile(_rayon?.libelle ?? 'Tous', 'Emplacement')),
+        RangeeKpi([
+          KpiTile(_chargement ? '…' : '${_tous.length}', 'Produits restants', highlight: !_chargement && _tous.isNotEmpty),
+          KpiTile(_rayon?.libelle ?? 'Tous', 'Emplacement'),
         ]),
       ],
       body: corps,

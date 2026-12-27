@@ -99,19 +99,26 @@ class _NvReglagesScanScreenState extends State<NvReglagesScanScreen> {
           const SizedBox(height: 14),
           SoftCard(
             padding: const EdgeInsets.all(16),
-            child: TextFormField(
-              key: const ValueKey('reglage-quantite-scan'),
-              controller: _quantite,
-              validator: (v) => (v ?? '').trim().isEmpty ? null : SaisieInput.erreurEntier(v, 1, SaisieInput.maxQuantite, 'Quantité proposée'),
-              keyboardType: TextInputType.number,
-              inputFormatters: SaisieInput.quantiteFormatters,
-              decoration: const InputDecoration(
-                labelText: 'Quantité proposée après un scan (vide = aucune)',
-                helperText: 'Remplacée dès qu\'on tape un chiffre',
-                helperMaxLines: 2,
-                errorMaxLines: 3,
+            // 5.3.4 (audit) : le libellé, trop long pour l'étiquette flottante, était coupé à 360 dp. Il passe au-dessus
+            // du champ, sur autant de lignes qu'il faut.
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Quantité proposée après un scan (vide = aucune)',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: context.nv.encre)),
+              const SizedBox(height: 6),
+              TextFormField(
+                key: const ValueKey('reglage-quantite-scan'),
+                controller: _quantite,
+                validator: (v) => (v ?? '').trim().isEmpty ? null : SaisieInput.erreurEntier(v, 1, SaisieInput.maxQuantite, 'Quantité proposée'),
+                keyboardType: TextInputType.number,
+                inputFormatters: SaisieInput.quantiteFormatters,
+                decoration: const InputDecoration(
+                  hintText: 'Aucune',
+                  helperText: 'Remplacée dès qu\'on tape un chiffre',
+                  helperMaxLines: 2,
+                  errorMaxLines: 3,
+                ),
               ),
-            ),
+            ]),
           ),
           const SizedBox(height: 16),
           FilledButton(key: const ValueKey('nv-enregistrer-scan'), onPressed: _enregistrer, child: const Text('Enregistrer')),

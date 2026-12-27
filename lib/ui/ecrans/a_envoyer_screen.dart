@@ -66,17 +66,16 @@ class _NvAEnvoyerScreenState extends State<NvAEnvoyerScreen> {
       parInventaire.putIfAbsent(s.inventaireId, () => []).add(s);
     }
     final confirmees = q.lignes().where((s) => s.envoyee).length;
-    final cols = Responsive.columns(context, compact: 1, medium: 2, expanded: 2);
+    final cols = NvScaffold.colonnesCorps(context, avecEntete: true, compact: 1, medium: 2, expanded: 2);
 
     return NvScaffold(
       title: 'À envoyer',
       subtitle: '$confirmees saisie(s) confirmée(s) ces 7 derniers jours',
       wide: true,
       header: [
-        Row(children: [
-          Expanded(child: KpiTile('${q.enAttente()}', 'En attente', highlight: q.enAttente() > 0)),
-          const SizedBox(width: 8),
-          Expanded(child: KpiTile('${q.refusees()}', 'Refusée(s)')),
+        RangeeKpi([
+          KpiTile('${q.enAttente()}', 'En attente', highlight: q.enAttente() > 0),
+          KpiTile('${q.refusees()}', 'Refusée(s)'),
         ]),
       ],
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [

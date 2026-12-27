@@ -14,6 +14,8 @@
 // Mêmes données et même logique qu'avant : InventoryProvider.fetchInventories (rafraîchi à chaque retour
 // sur l'accueil), SaisieQueue (bandeau « à envoyer »), rappels de licence, performLogout. Un échec du
 // serveur n'est jamais une liste vide.
+import 'dart:math' as math;
+
 import 'package:prestinv/identite_appli.dart';
 import 'package:flutter/material.dart';
 import 'package:prestinv/api/api_service.dart';
@@ -616,25 +618,31 @@ class _LigneInventaire extends StatelessWidget {
       if (enAttente > 0) '$enAttente à envoyer',
     ].join(' · ');
     final pct = pourcentageAffiche(etat);
+    final styleNom = TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: nv.encre);
+    final styleDetails = TextStyle(color: nouveau ? nv.ok.fg : nv.gris, fontSize: 12.5);
+    final styleBouton = Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 14, fontWeight: FontWeight.bold);
     return SoftCard(
       key: ValueKey('nv-ligne-inv-${inventaire.id}'),
       onTap: onTap,
       bordure: nv.ligne,
       semantique: '${inventaire.libelle}, avancement $pct. ${etat.action.libelle}',
       padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
-      child: Row(children: [
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(inventaire.libelle,
-                key: ValueKey('nv-inv-${inventaire.id}'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: nv.encre)),
-            if (details.isNotEmpty)
-              Text(details, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: nouveau ? nv.ok.fg : nv.gris, fontSize: 12.5)),
-          ]),
-        ),
-        const SizedBox(width: 6),
+      child: LayoutBuilder(builder: (context, box) {
+        // 5.3.4 (audit, texte × 1,3 à 360 dp) : le nom (« Inventaire annuel 20… ») et le détail étaient coupés à côté
+        // du % et du bouton. S'ils ne tiennent pas sur deux lignes, % et bouton passent DESSOUS (nom entier).
+        final echelle = MediaQuery.textScalerOf(context);
+        double largeur(String t, TextStyle st) =>
+            (TextPainter(text: TextSpan(text: t, style: st), textDirection: TextDirection.ltr, textScaler: echelle)..layout()).width;
+        final bouton = math.max(112.0, largeur(etat.action.libelle, styleBouton) + 4 + 16 + 20);
+        final reste = box.maxWidth - 6 - 56 - 8 - bouton;
+        bool tient(String t, TextStyle st) =>
+            reste > 0 && (TextPainter(text: TextSpan(text: t, style: st), textDirection: TextDirection.ltr, textScaler: echelle, maxLines: 2)..layout(maxWidth: reste)).didExceedMaxLines == false;
+        final empile = !tient(inventaire.libelle, styleNom) || (details.isNotEmpty && !tient(details, styleDetails));
+        final textes = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(inventaire.libelle, key: ValueKey('nv-inv-${inventaire.id}'), maxLines: empile ? 3 : 2, overflow: TextOverflow.ellipsis, style: styleNom),
+          if (details.isNotEmpty) Text(details, maxLines: empile ? 3 : 2, overflow: TextOverflow.ellipsis, style: styleDetails),
+        ]);
+        final actions = <Widget>[
         SizedBox(
           width: 56,
           child: calcul && r == null
@@ -659,7 +667,7 @@ class _LigneInventaire extends StatelessWidget {
               minimumSize: const Size(48, 48),
               padding: const EdgeInsets.symmetric(horizontal: 10),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              textStyle: Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 14, fontWeight: FontWeight.bold),
+              textStyle: styleBouton,
             ),
             onPressed: onTap,
             child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -669,7 +677,16 @@ class _LigneInventaire extends StatelessWidget {
             ]),
           ),
         ),
-      ]),
+        ];
+        if (empile) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            textes,
+            const SizedBox(height: 6),
+            Row(mainAxisAlignment: MainAxisAlignment.end, children: actions),
+          ]);
+        }
+        return Row(children: [Expanded(child: textes), const SizedBox(width: 6), ...actions]);
+      }),
     );
   }
 }
@@ -706,7 +723,7 @@ class _BoutonCollecte extends StatelessWidget {
                 Text('Collecte', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: nv.ok.fg)),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(detail, key: const ValueKey('nv-collecte-compte'), textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  child: Text(detail, key: const ValueKey('nv-collecte-compte'), textAlign: TextAlign.right, maxLines: 2, overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 13.5, color: nv.ok.fg)),
                 ),
                 const SizedBox(width: 4),

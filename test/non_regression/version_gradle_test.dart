@@ -51,12 +51,12 @@ void main() {
     test('l\'expression de Gradle appliquée au vrai pubspec.yaml donne la version attendue de l\'APK', () {
       final (nom, numero) = _versionApk(_expressionGradle(gradle), pubspec, {});
       expect('$nom+$numero', version);
-      expect('$nom+$numero', '5.3.3+34');
+      expect('$nom+$numero', '5.3.4+35');
     });
 
     test('local.properties périmé (4.10.0+36) : ignoré, la version vient de pubspec.yaml', () {
       final perime = {'flutter.versionName': '4.10.0', 'flutter.versionCode': '36'};
-      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.3.3', 34));
+      expect(_versionApk(_expressionGradle(gradle), pubspec, perime), ('5.3.4', 35));
     });
 
     test('repli : pubspec.yaml absent ou sans « version: X.Y.Z+N » → valeurs de Flutter', () {
@@ -205,6 +205,17 @@ void main() {
       }
       expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.3.3+34'));
       expect(_lire('test/README.md'), contains('5.3.3'));
+    });
+
+    test('note de version 5.3.4 (correction des écarts : toucher sans effet, paysage ; audit des écrans couchés)', () {
+      final n = _lire('docs/NOTE_VERSION_5.3.4.md');
+      for (final t in ['5.3.4+35', 'Cause', '_envoi', 'retour', 'nv_ecarts_5_3_4_test', 'correction_ecarts_paysage_test',
+        'paysage_ecrans_5_3_4_test', '752 × 360', '640 × 360', '360 × 752', '1,3', 'MiseEnPageSaisie', 'panneau latéral',
+        'Suivant grisé', 'Aller à', 'Vendu à', 'Acheté à']) {
+        expect(n, contains(t), reason: t);
+      }
+      expect(_lire('docs/VERSIONS_SUNMI.md'), contains('5.3.4+35'));
+      expect(_lire('test/README.md'), contains('5.3.4'));
     });
   });
 }

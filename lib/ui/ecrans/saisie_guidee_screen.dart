@@ -866,7 +866,9 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
     } else {
       final haut = <Widget>[
         _champEtFiltre(context, provider),
-        _ligneFiltre(context, provider),
+        // 5.3.4 : téléphone couché, la ligne « Pas encore de filtre appliqué » (48 dp) est retirée : la hauteur va à la
+        // carte produit (tuiles entières). Un filtre posé reste affiché, avec « Retirer ».
+        if (!Responsive.paysageSerre(context) || provider.activeFilter.isActive) _ligneFiltre(context, provider),
         _carteProduit(context, provider, p, appConfig),
       ];
       final pave = clavierTexte ? const SizedBox.shrink() : NvPave(ok: 'OK ›', onKey: _touche, okActif: true, hauteur: NvPave.hauteurPour(context), serre: true);
@@ -921,10 +923,14 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
               ),
             ),
           ]);
+      // 5.3.4 — Téléphone couché (752 × 360 dp) : le pavé dépassait de 109 dp sous l'écran (touches 7, 8, 9, OK
+      // invisibles). Couché : liste (champ, carte) et quantité à GAUCHE ; Précédent · Récapitulatif · Aller à ·
+      // Suivant puis le pavé ENTIER à DROITE, touches à la hauteur disponible (48 dp au moins).
+      final couche = Responsive.paysageSerre(context);
       final quantite = Container(
         key: const ValueKey('nv-zone-quantite'),
         color: context.nv.page,
-        padding: EdgeInsets.fromLTRB(large ? 8 : 16, 2, large ? 8 : 16, 2),
+        padding: EdgeInsets.fromLTRB(large ? 8 : 16, 2, large ? 8 : 16, couche ? 6 : 2),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           AfficheQuantite(
             label: 'Quantité comptée',
@@ -935,16 +941,40 @@ class _NvSaisieGuideeScreenState extends State<NvSaisieGuideeScreen> with Douche
             compact: true,
             entete: _enteteQuantite(context, q),
           ),
-          const SizedBox(height: 4),
-          boutons,
+          if (!couche) ...[
+            const SizedBox(height: 4),
+            boutons,
+          ],
         ]),
       );
-      corps = large
-          ? Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Expanded(child: liste),
-              SizedBox(width: 380, child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [quantite, pave, const SizedBox(height: 16)])),
-            ])
-          : Column(children: [Expanded(child: liste), quantite, pave]);
+      if (couche) {
+        corps = Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(child: Column(children: [Expanded(child: liste), quantite])),
+          SizedBox(
+            width: math.max(330, MiseEnPageSaisie.largeurPave(MediaQuery.sizeOf(context).width)),
+            child: Column(children: [
+              Padding(padding: const EdgeInsets.fromLTRB(0, 4, 8, 0), child: boutons),
+              Expanded(
+                child: clavierTexte
+                    ? const SizedBox.shrink()
+                    : LayoutBuilder(
+                        builder: (context, b) => Align(
+                          alignment: Alignment.bottomCenter,
+                          child: NvPave(ok: 'OK ›', onKey: _touche, okActif: true, hauteur: MiseEnPageSaisie.hauteurTouche(b.maxHeight, serre: true), serre: true),
+                        ),
+                      ),
+              ),
+            ]),
+          ),
+        ]);
+      } else {
+        corps = large
+            ? Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Expanded(child: liste),
+                SizedBox(width: 380, child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [quantite, pave, const SizedBox(height: 16)])),
+              ])
+            : Column(children: [Expanded(child: liste), quantite, pave]);
+      }
     }
 
     final manuel = appConfig.sendMode == SendMode.collect;

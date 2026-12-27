@@ -116,7 +116,10 @@ class _FeuilleScannerState extends State<FeuilleScanner> {
                 decoration: const InputDecoration(labelText: 'Inventaire', contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
                 items: [
                   for (final i in widget.inventaires)
-                    DropdownMenuItem(value: i.id, child: Text(_libelle(i, q), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    // 5.3.4 : libellé réduit plutôt que coupé (texte × 1,3 : « … — 58 % » disparaissait).
+                    DropdownMenuItem(
+                        value: i.id,
+                        child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(_libelle(i, q), maxLines: 1))),
                 ],
                 onChanged: (id) => setState(() => _choisi = widget.inventaires.where((i) => i.id == id).firstOrNull),
               ),

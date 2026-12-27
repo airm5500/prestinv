@@ -12,6 +12,15 @@
 // Réglages (4.13) : « Masquer la quantité déjà comptée » → « compté » masqué (•••), quantité recomptée
 // non pré-remplie, colonnes retirées du PDF / CSV ; « Afficher le stock théorique » désactivé →
 // théorique masqué à l'écran ET dans le PDF / CSV.
+// 5.3.4 (retour du pharmacien : « parfois, toucher pour saisir la valeur d'un écart ne fait rien ; il faut sortir de
+// l'inventaire et rouvrir les écarts ») : l'indicateur « envoi en cours » était UN SEUL pour tout l'écran. Pendant un
+// envoi lent (serveur loin, Wi-Fi faible : vérification de l'inventaire puis envoi, jusqu'à 20 s chacun), la touche
+// Retour d'Android ferme la feuille (« Fermer » est grisé, mais Retour reste possible) ; l'envoi continue. Toute
+// correction rouverte ensuite restait VERROUILLÉE (sablier sur « Corriger », chiffres ignorés) jusqu'à la fin de cet
+// envoi, puis la feuille sautait au produit suivant de l'ANCIENNE ligne (ou se fermait en fin de liste). Désormais
+// l'envoi ne verrouille que la correction qui l'a lancé ([_selection]) ; à son retour, il marque sa ligne vérifiée
+// sans toucher à la correction affichée ; la ligne choisie suit son produit quand la liste change.
+// Téléphone couché : informations à gauche, pavé entier à droite (MiseEnPageSaisie).
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -90,10 +99,22 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
   int? _index;
   String _saisie = '';
   bool _preRempli = true;
-  bool _envoi = false;
   String? _erreurCorr;
   bool _feuille = false;
   StateSetter? _majFeuille;
+
+  /// 5.3.4 — Numéro de la correction affichée : change à chaque ligne choisie, à chaque feuille fermée, à chaque
+  /// liste qui perd la ligne choisie. Un envoi ne verrouille QUE la correction qui l'a lancé (voir l'en-tête).
+  int _selection = 0;
+  int? _envoiSelection;
+  bool get _envoi => _envoiSelection != null && _envoiSelection == _selection;
+
+  /// 5.3.4 — Produit de la ligne choisie (la ligne suit son produit quand la liste est triée, filtrée, rechargée).
+  int? _selId;
+
+  /// 5.3.4 — Feuille ouverte : numéro et contexte (pour ne fermer qu'ELLE).
+  int _numFeuille = 0;
+  BuildContext? _ctxFeuille;
 
   late final CibleDouchette _cibleScan;
   late final CibleDouchette _cibleSaisie;
@@ -171,7 +192,7 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
       _filtreRayon = r;
       _chargement = true;
       _erreur = null;
-      _index = null;
+      _deselectionner();
     });
     try {
       final ps = r == null ? await _api.fetchGlobalVariances(widget.inventaire.id) : await _api.fetchTouchedProductsByRayon(widget.inventaire.id, r.id);
@@ -194,7 +215,26 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
   void _filtrer() {
     final q = _champ.text.toLowerCase();
     final base = q.isEmpty ? _tous : _tous.where((p) => p.produitCip.contains(q) || p.produitName.toLowerCase().contains(q)).toList();
-    _affiches = trierEcarts(base, _tri);
+    _poserAffiches(trierEcarts(base, _tri));
+  }
+
+  /// 5.3.4 — Nouvelle liste affichée : la ligne choisie suit son produit (sinon elle désignait un autre produit, et
+  /// une correction ou un « Suivant » portait sur une ligne périmée) ; produit absent → plus de ligne choisie.
+  void _poserAffiches(List<Product> l) {
+    _affiches = l;
+    if (_index == null) return;
+    final j = l.indexWhere((p) => p.id == _selId);
+    if (j < 0) {
+      _deselectionner();
+    } else {
+      _index = j;
+    }
+  }
+
+  void _deselectionner() {
+    _index = null;
+    _selId = null;
+    _selection++;
   }
 
   void _code(String code) => _rechercher(code);
@@ -218,7 +258,7 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
       } else if (m.isEmpty) {
         nvMessage(context, 'Ce produit n\'est pas dans la liste des écarts.', ton: context.nv.erreur);
       } else {
-        setState(() => _affiches = trierEcarts(m, _tri));
+        setState(() => _poserAffiches(trierEcarts(m, _tri)));
       }
       return;
     }
@@ -227,10 +267,10 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
       if (!mounted) return;
       if (r.length == 1) {
         _champ.clear();
-        setState(() => _affiches = r);
+        setState(() => _poserAffiches(r));
         _ouvrir(0);
       } else if (r.isNotEmpty) {
-        setState(() => _affiches = trierEcarts(r, _tri));
+        setState(() => _poserAffiches(trierEcarts(r, _tri)));
       } else {
         nvMessage(context, 'Ce produit n\'est pas dans la liste des écarts.', ton: context.nv.erreur);
       }
@@ -250,7 +290,9 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
   bool get _compteMasque => context.read<AppConfig>().masquerDejaCompte;
 
   void _selectionner(int i) => _maj(() {
+        _selection++;
         _index = i;
+        _selId = _affiches[i].id;
         // Quantité déjà comptée masquée : rien n'est pré-rempli (sinon elle se lirait dans le champ).
         final q = _affiches[i].quantiteSaisie;
         _saisie = _compteMasque || q == null ? '' : '$q';
@@ -262,6 +304,10 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
     if (i < 0 || i >= _affiches.length) return;
     _selectionner(i);
     if (_large) return;
+    // 5.3.4 : feuille déjà ouverte au premier plan → elle montre la ligne choisie (jamais deux feuilles).
+    final dejaOuverte = _ctxFeuille;
+    if (_feuille && dejaOuverte != null && dejaOuverte.mounted && (ModalRoute.of(dejaOuverte)?.isCurrent ?? false)) return;
+    final n = ++_numFeuille;
     _feuille = true;
     await showModalBottomSheet<void>(
       context: context,
@@ -269,15 +315,28 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
       isDismissible: false,
       enableDrag: false,
       useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 640),
+      // 5.3.4 : téléphone (et téléphone couché) : toute la largeur ; tablette moyenne : 640 dp comme avant.
+      constraints: BoxConstraints(maxWidth: Responsive.isCompact(context) || Responsive.paysageSerre(context) ? double.infinity : 640),
       builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
         _majFeuille = set;
-        return SingleChildScrollView(child: _panneau(ctx, feuille: true));
+        _ctxFeuille = ctx;
+        return _panneau(ctx, feuille: true);
       }),
     );
+    if (n != _numFeuille) return; // une autre feuille a pris le relais
     _majFeuille = null;
+    _ctxFeuille = null;
     _feuille = false;
+    // 5.3.4 : correction fermée (Fermer, Retour d'Android) : un envoi encore en cours ne verrouille plus rien et, à
+    // son retour, ne fait défiler aucune autre correction.
+    _selection++;
     if (mounted) setState(() {});
+  }
+
+  /// 5.3.4 — Ferme la feuille de correction ouverte (et elle seule).
+  void _fermerFeuille() {
+    final c = _ctxFeuille;
+    if (_feuille && c != null && c.mounted) Navigator.of(c).pop();
   }
 
   void _touche(String k) {
@@ -305,9 +364,9 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
     if (i < _affiches.length - 1) {
       _selectionner(i + 1);
     } else {
-      if (_feuille) Navigator.of(context).pop();
+      _fermerFeuille();
       nvMessage(context, 'Fin de la liste atteinte.', ton: context.nv.info);
-      _maj(() => _index = _large ? i : null);
+      if (!_large) _maj(_deselectionner);
     }
   }
 
@@ -315,6 +374,7 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
     final i = _index;
     if (i == null || _envoi) return;
     final p = _affiches[i];
+    final sel = _selection;
     int qte;
     if (garder != null) {
       qte = garder;
@@ -327,7 +387,7 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
       qte = SaisieInput.parseQuantite(_saisie)!;
     }
     _maj(() {
-      _envoi = true;
+      _envoiSelection = sel;
       _erreurCorr = null;
     });
     String? echec;
@@ -347,24 +407,31 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
       echec = 'Enregistrement impossible sur l\'appareil : $e';
     }
     if (!mounted) return;
+    // 5.3.4 : la correction qui a lancé l'envoi est-elle toujours celle affichée ? (sinon : feuille fermée par
+    // Retour, autre ligne choisie, liste rechargée — rien ne doit bouger dans la correction affichée).
+    final memeCorrection = sel == _selection;
     if (echec != null) {
+      final motif = echec;
       _maj(() {
-        _envoi = false;
-        _erreurCorr = echec;
+        if (_envoiSelection == sel) _envoiSelection = null;
+        if (memeCorrection) _erreurCorr = motif;
       });
+      if (!memeCorrection) nvMessage(context, '${p.produitName} : $motif', ton: context.nv.erreur);
       return;
     }
     _maj(() {
-      _envoi = false;
+      if (_envoiSelection == sel) _envoiSelection = null;
       p.quantiteSaisie = qte;
       _verifies.add(p.id);
     });
-    if (i < _affiches.length - 1) {
-      _selectionner(i + 1);
+    final j = _index;
+    if (!memeCorrection || j == null) return;
+    if (j < _affiches.length - 1) {
+      _selectionner(j + 1);
     } else {
-      if (_feuille) Navigator.of(context).pop();
+      _fermerFeuille();
       nvMessage(context, 'Fin de la liste atteinte.', ton: context.nv.info);
-      _maj(() => _index = _large ? i : null);
+      if (!_large) _maj(_deselectionner);
     }
   }
 
@@ -451,6 +518,8 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
         child: Text('Touchez une ligne pour la corriger.', style: TextStyle(color: nv.gris)),
       );
     }
+    // 5.3.4 : téléphone couché → informations à gauche, pavé entier à droite (MiseEnPageSaisie).
+    final couche = feuille && Responsive.paysageSerre(context);
     final p = _affiches[i];
     final nouveau = SaisieInput.parseQuantite(_saisie);
     final qi = p.quantiteInitiale;
@@ -460,15 +529,15 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
     final theo = config.showTheoreticalStock && qi != null ? '$qi' : '***';
     final compte = config.masquerDejaCompte || p.quantiteSaisie == null ? '•••' : '${p.quantiteSaisie}';
     final couleurEcart = ecartApres == null ? nv.gris : (ecartApres < 0 ? nv.manquant : (ecartApres > 0 ? nv.surplus : nv.ok.fg));
-    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(
-        padding: EdgeInsets.fromLTRB(18, feuille ? 0 : 16, 18, 0),
+    final infos = Padding(
+        padding: EdgeInsets.fromLTRB(18, feuille ? (couche ? 10 : 0) : 16, couche ? 10 : 18, couche ? 8 : 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(
               child: Text(p.produitName,
                   key: const ValueKey('nv-ecart-produit'),
-                  maxLines: 2,
+                  // 5.3.4 : couché, le nom a la place de trois lignes (jamais coupé sur un nom long).
+                  maxLines: couche ? 3 : 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: nv.encre)),
             ),
@@ -484,6 +553,7 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
               // 4.16.1 (demande serveur 50) : qui a compté cette ligne (serveur à jour).
               if (p.auteur != null) 'compté par ${p.auteur}',
             ].join(' · '),
+            key: const ValueKey('nv-ecart-details'),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: nv.gris, fontSize: 13.5),
@@ -495,29 +565,32 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
               child: Text('Théo $theo · compté $compte', style: TextStyle(color: nv.encre, fontSize: 15)),
             )
           else ...[
-          const SizedBox(height: 10),
+          SizedBox(height: couche ? 6 : 10),
           Row(children: [
-            Expanded(child: Chiffre('Théorique', theo)),
+            Expanded(child: Chiffre('Théorique', theo, compact: couche)),
             const SizedBox(width: 6),
-            Expanded(child: Chiffre('Compté', compte)),
+            Expanded(child: Chiffre('Compté', compte, compact: couche)),
             const SizedBox(width: 6),
-            Expanded(child: Chiffre('Nouveau', nouveau == null ? '—' : '$nouveau')),
+            Expanded(child: Chiffre('Nouveau', nouveau == null ? '—' : '$nouveau', compact: couche)),
             const SizedBox(width: 6),
-            Expanded(child: Chiffre('Écart', ecartApres == null || !config.showTheoreticalStock ? '—' : signe(ecartApres), couleur: couleurEcart)),
+            Expanded(
+                child: Chiffre('Écart', ecartApres == null || !config.showTheoreticalStock ? '—' : signe(ecartApres), couleur: couleurEcart, compact: couche)),
           ]),
           ],
-          const SizedBox(height: 10),
+          SizedBox(height: couche ? 6 : 10),
           AfficheQuantite(
             label: 'Quantité recomptée',
             valeur: _saisie,
             proposee: _preRempli,
             erreur: _erreurCorr,
             aide: _preRempli ? 'pré-remplie, remplacée à la 1re touche' : null,
+            // 5.3.4 : couché, cadre sur une ligne (libellé à gauche, quantité à droite) : la hauteur va au nom.
+            compact: couche,
             droite: feuille || ecartApres == null || !config.showTheoreticalStock
                 ? null
                 : Text('écart après : ${signe(ecartApres)}', style: TextStyle(color: couleurEcart, fontWeight: FontWeight.w600)),
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: couche ? 6 : 10),
           Row(children: [
             Expanded(
               child: OutlinedButton(
@@ -546,20 +619,23 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
               ),
             ),
           ]),
-          const SizedBox(height: 6),
+          if (!couche) const SizedBox(height: 6),
         ]),
-      ),
-      NvPave(ok: 'Corriger', okActif: !_envoi, onKey: _touche, hauteur: feuille ? NvPave.hauteurPour(context) : 48),
-      if (feuille)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: TextButton(
-            key: const ValueKey('nv-fermer-correction'),
-            onPressed: _envoi ? null : () => Navigator.of(context).pop(),
-            child: const Text('Fermer'),
-          ),
+      );
+    Widget pave(double hauteur) => NvPave(ok: 'Corriger', okActif: !_envoi, onKey: _touche, hauteur: hauteur);
+    if (!feuille) return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [infos, pave(48)]);
+    return MiseEnPageSaisie(
+      infos: infos,
+      pave: pave,
+      pied: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: TextButton(
+          key: const ValueKey('nv-fermer-correction'),
+          onPressed: _envoi ? null : () => Navigator.of(context).pop(),
+          child: const Text('Fermer'),
         ),
-    ]);
+      ),
+    );
   }
 
   Widget _carte(BuildContext context, int i) {
@@ -772,7 +848,7 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
       onSelected: (i) => setState(() {
         _tri = TriEcarts.values[i];
         _filtrer();
-        _index = null;
+        if (_index != null) _deselectionner();
       }),
       apres: [
         if (_global && _rayons.isNotEmpty)
@@ -822,7 +898,7 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
         ]),
       );
     } else {
-      final cols = Responsive.columns(context, compact: 1, medium: 2, expanded: 2);
+      final cols = NvScaffold.colonnesCorps(context, avecEntete: true, compact: 1, medium: 2, expanded: 2);
       corps = RefreshIndicator(
         onRefresh: _global ? () => _changerRayon(_filtreRayon) : _charger,
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
@@ -860,13 +936,11 @@ class _NvEcartsScreenState extends State<NvEcartsScreen> {
         header: large || _chargement || _erreur != null
             ? const []
             : [
-                Row(children: [
+                RangeeKpi([
                   // 5.1.0 : écart non calculable (quantité non communiquée) → « — », jamais « 0 F ».
-                  Expanded(child: KpiTile(_bilanConnu ? francs(b.manquants) : '—', 'Manquants (F)')),
-                  const SizedBox(width: 8),
-                  Expanded(child: KpiTile(_bilanConnu ? francs(b.surplus, signeExplicite: true) : '—', 'Surplus (F)')),
-                  const SizedBox(width: 8),
-                  Expanded(child: KpiTile('$aVerifier / ${_affiches.length}', 'À vérifier', highlight: true)),
+                  KpiTile(_bilanConnu ? francs(b.manquants) : '—', 'Manquants (F)'),
+                  KpiTile(_bilanConnu ? francs(b.surplus, signeExplicite: true) : '—', 'Surplus (F)'),
+                  KpiTile('$aVerifier / ${_affiches.length}', 'À vérifier', highlight: true),
                 ]),
               ],
         menuLateral: NvMenuLateral(

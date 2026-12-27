@@ -3,6 +3,7 @@
 // validation ambre. Mêmes codes de touches que le pavé d'origine (« 0 »…« 9 », « DEL », « OK ») :
 // les écrans les traitent avec la même logique (SaisieInput).
 import 'package:flutter/material.dart';
+import 'package:prestinv/ui/responsive.dart';
 import 'package:prestinv/ui/theme.dart';
 
 class NvPave extends StatelessWidget {
@@ -124,7 +125,7 @@ class AfficheQuantite extends StatelessWidget {
   Widget _compact(BuildContext context) {
     final nv = context.nv;
     return Semantics(
-      label: '$label : ${valeur.isEmpty ? 'vide' : valeur}',
+      label: '$label : ${valeur.isEmpty ? 'vide' : valeur}${proposee ? ' (proposée)' : ''}',
       liveRegion: true,
       child: Container(
         constraints: const BoxConstraints(minHeight: 56),
@@ -140,7 +141,8 @@ class AfficheQuantite extends StatelessWidget {
               // 5.3.2 : [entete] (saisie guidée) remplace la ligne « libellé + droite ».
               entete ??
                   Row(children: [
-                    Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: nv.gris, fontSize: 13))),
+                    // 5.3.4 : valeur proposée (correction des écarts couchée) signalée comme dans la version haute.
+                    Flexible(child: Text(proposee ? '$label (proposée)' : label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: nv.gris, fontSize: 13))),
                     if (droite != null) ...[const SizedBox(width: 8), Flexible(child: droite!)],
                   ]),
               if (detail != null) detail!,
@@ -159,7 +161,7 @@ class AfficheQuantite extends StatelessWidget {
                     fontSize: 30,
                     height: 1.15,
                     fontWeight: FontWeight.w800,
-                    color: valeur.isEmpty && vide != null ? nv.gris : (context.nvSombre ? nv.encre : Pal.navy))),
+                    color: (valeur.isEmpty && vide != null) || proposee ? nv.gris : (context.nvSombre ? nv.encre : Pal.navy))),
           ),
         ]),
       ),
@@ -217,4 +219,63 @@ class PetitBouton extends StatelessWidget {
           child: Text(texte, semanticsLabel: semantique, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
         ),
       );
+}
+
+/// 5.3.4 — Mise en page d'une feuille de saisie (informations du produit, pavé, pied « Fermer » / « Annuler »).
+/// - Portrait : l'un sous l'autre, comme avant (défilement si la hauteur manque).
+/// - Téléphone couché ([Responsive.paysageSerre], retour du pharmacien : « le pavé est caché, il faut faire défiler,
+///   je repasse en portrait ») : informations à GAUCHE (défilement si besoin), pavé ENTIER à DROITE sur toute la
+///   hauteur, touches agrandies jusqu'à 64 dp (48 dp au moins), validation et pied toujours visibles.
+class MiseEnPageSaisie extends StatelessWidget {
+  final Widget infos;
+
+  /// Pavé pour une hauteur de touche donnée.
+  final Widget Function(double hauteurTouche) pave;
+  final Widget? pied;
+
+  /// Portrait : marges du défilement (ex. clavier système ouvert : la feuille remonte au-dessus de lui).
+  final EdgeInsetsGeometry? paddingDefilement;
+  const MiseEnPageSaisie({super.key, required this.infos, required this.pave, this.pied, this.paddingDefilement});
+
+  /// Largeur du pavé couché.
+  static double largeurPave(double largeur) => (largeur * 0.42).clamp(260.0, 340.0);
+
+  /// Hauteur de touche pour que les 4 rangées du pavé (marges comprises) tiennent dans [hauteur].
+  static double hauteurTouche(double hauteur, {bool serre = false}) => ((hauteur - (serre ? 6 : 14)) / 4 - (serre ? 6 : 8)).clamp(48.0, 64.0);
+
+  @override
+  Widget build(BuildContext context) {
+    // Clavier système ouvert (code tapé à la main) : mise en page habituelle, qui défile au-dessus de lui.
+    if (!Responsive.paysageSerre(context) || MediaQuery.viewInsetsOf(context).bottom > 0) {
+      return SingleChildScrollView(
+        padding: paddingDefilement,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          infos,
+          pave(NvPave.hauteurPour(context)),
+          if (pied != null) pied!,
+        ]),
+      );
+    }
+    return LayoutBuilder(builder: (context, box) {
+      final h = box.maxHeight.isFinite ? box.maxHeight : MediaQuery.sizeOf(context).height;
+      return SizedBox(
+        key: const ValueKey('nv-saisie-paysage'),
+        height: h,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(child: SingleChildScrollView(key: const ValueKey('nv-infos-paysage'), child: infos)),
+          SizedBox(
+            width: largeurPave(box.maxWidth),
+            child: Column(children: [
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, b) => Align(alignment: Alignment.bottomCenter, child: pave(hauteurTouche(b.maxHeight))),
+                ),
+              ),
+              if (pied != null) pied!,
+            ]),
+          ),
+        ]),
+      );
+    });
+  }
 }
